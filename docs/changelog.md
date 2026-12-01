@@ -2,12 +2,18 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
-## [0.16.1] - Unreleased
+## [0.16.1] - 2026-12-01
 
 ### Fixed
+- Endpoints that make blocking database or S3 calls are now plain (sync) functions, so FastAPI runs them in its thread pool. Before, they were `async` and blocked the event loop, so one slow request stalled every other request to the server.
+- Track hub `trackDb.txt`: the track id is now `bedbase_<bed_id>` (UCSC requires a leading letter), labels are cleaned of newlines and trailing backslashes and cut to UCSC's 17/76 character limits, and fields are tab-separated without a stray space.
+- Link preview (OG) cards: a failed font load is no longer cached, so the next request retries instead of every card failing, and a missing logo no longer gets the site's HTML in place of the SVG.
 - Text search with a GEO/ENCODE accession now applies the `genome` and `assay` filters (before: they were ignored, so other genomes and assays came back). Exact BED id search still ignores them and returns the named file.
 - `/v1/bed/search/text` with an exact BED id reports the same `count` for every page (before: 1 or the catalog size, depending on `limit` and `offset`).
 - MCP: `get_regions` rejects negative `start`/`end` as invalid input, `list_bed` refuses hand-built page tokens, `get_bedset` looks up member names in one query, and the stdio server no longer opens two database connections when the first calls arrive together.
+
+### Changed
+- Production task definition: the API logs to CloudWatch (`/ecs/bedhost`, non-blocking) and reserves 128 CPU units at the container level.
 
 ## [0.16.0] - 2026-11-20
 
