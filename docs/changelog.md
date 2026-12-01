@@ -12,9 +12,6 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `/v1/bed/search/text` with an exact BED id reports the same `count` for every page (before: 1 or the catalog size, depending on `limit` and `offset`).
 - MCP: `get_regions` rejects negative `start`/`end` as invalid input, `list_bed` refuses hand-built page tokens, `get_bedset` looks up member names in one query, and the stdio server no longer opens two database connections when the first calls arrive together.
 
-### Changed
-- Production task definition: the API logs to CloudWatch (`/ecs/bedhost`, non-blocking) and reserves 128 CPU units at the container level.
-
 ## [0.16.0] - 2026-11-20
 
 ### Added
