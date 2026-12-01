@@ -41,6 +41,9 @@ def test_exact_id_without_neighbours_returns_just_the_file():
         (1, 0, None, 1, 5),  # just the file; count still the neighbour count
         (3, 10, None, 0, 5),  # past the last neighbour: empty, same count
         (3, 0, "neighbours_fail", 1, 1),  # lookup failed: just the file
+        (1, 0, "neighbours_fail", 1, 1),  # same count when the page is only the file
+        (1, 0, "neighbours_empty", 1, 1),
+        (3, 0, "neighbours_empty", 1, 1),
     ],
 )
 def test_exact_id_count_does_not_depend_on_the_page(limit, offset, setup, rows, count):

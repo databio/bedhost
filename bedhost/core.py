@@ -184,16 +184,19 @@ def _exact_id_result(agent, bed_id: str, limit: int, offset: int):
         return result(1, first)
 
     n_limit = limit - 1 if offset == 0 else limit
-    if n_limit == 0:  # limit 1 at offset 0: the page is just the file
-        return result(agent.get_stats().bedfiles_number, first)
     n_offset = 0 if offset == 0 else offset - 1
     try:
-        neighbours = agent.bed.get_neighbours(bed_id, limit=n_limit, offset=n_offset)
+        # At limit 1, offset 0 the page is just the file, but still look up one
+        # neighbour so the count matches every other page size.
+        neighbours = agent.bed.get_neighbours(
+            bed_id, limit=max(n_limit, 1), offset=n_offset
+        )
     except Exception as e:  # the file exists; neighbours are a bonus
         _LOGGER.warning(f"Neighbour lookup failed for {bed_id}: {e}")
         return result(1, first)
+    rows = list(neighbours.results or [])[:n_limit]
     # A page past the last neighbour is empty but the count stays the same.
-    return result(max(neighbours.count, 1), first + list(neighbours.results or []))
+    return result(max(neighbours.count, 1), first + rows)
 
 
 def _matches_filters(row, genome: str | None, assay: str | None) -> bool:
