@@ -2,6 +2,16 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [0.16.1] - 2026-12-01
+
+### Fixed
+- The API no longer freezes while one slow request waits on the database or file storage. Before, a single slow request made every other request wait.
+- Opening a BED file in the UCSC Genome Browser no longer fails when its BEDbase id starts with a number or its name contains line breaks, and long names are shortened to fit UCSC's label limits.
+- Link preview images (shown when a BEDbase link is shared in Slack or social media): a failed font download is no longer remembered, so the next preview tries again instead of every preview failing, and a missing logo no longer puts the site's HTML where the logo image should be.
+- Text search with a GEO/ENCODE accession now applies the `genome` and `assay` filters (before: they were ignored, so other genomes and assays came back). Exact BED id search still ignores them and returns the named file.
+- `/v1/bed/search/text` with an exact BED id reports the same `count` for every page (before: 1 or the catalog size, depending on `limit` and `offset`).
+- MCP tools: `get_regions` rejects negative start and end positions, `list_bed` rejects made-up page tokens, `get_bedset` responds faster, and the command-line server no longer opens an extra database connection at startup.
+
 ## [0.16.0] - 2026-11-20
 
 ### Added

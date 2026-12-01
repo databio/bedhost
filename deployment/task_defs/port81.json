@@ -5,7 +5,16 @@
     {
       "dnsSearchDomains": null,
       "environmentFiles": null,
-      "logConfiguration": null,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/bedhost",
+          "awslogs-region": "us-east-1",
+          "awslogs-stream-prefix": "bedhost",
+          "mode": "non-blocking",
+          "max-buffer-size": "4m"
+        }
+      },
       "entryPoint": null,
       "portMappings": [
         {
@@ -16,7 +25,7 @@
       ],
       "command": null,
       "linuxParameters": null,
-      "cpu": 0,
+      "cpu": 128,
       "environment": [],
       "resourceRequirements": null,
       "ulimits": null,
