@@ -30,14 +30,14 @@ check "runs as UID 10001" test "$(run id -u)" = "10001"
 check "CMD serves on port 8000" \
     sh -c "docker inspect -f '{{json .Config.Cmd}}' '$IMAGE' | grep -q '\"8000\"'"
 check "cache and temp dirs are writable" run sh -c \
-    'mkdir -p "$HF_HOME" "$NUMBA_CACHE_DIR" && touch "$HF_HOME/w" "$NUMBA_CACHE_DIR/w" /tmp/w'
+    'mkdir -p "$NUMBA_CACHE_DIR" && touch "$NUMBA_CACHE_DIR/w" /tmp/w'
 check "app code is read-only" run sh -c '! touch /app/bedhost/w'
 check "app module imports" run python -c "import bedhost.main"
 check "MCP server is installed (/mcp mounts)" run python -c "import bedhost.main as m, sys; sys.exit(not m._MCP_AVAILABLE)"
 check "bigBedToBed is installed and runs" run sh -c 'bigBedToBed 2>&1 | grep -q "Convert from bigBed"'
 check "jemalloc is preloaded" run python -c \
     "import sys; sys.exit('libjemalloc' not in open('/proc/self/maps').read())"
-check "no CUDA libraries (CPU-only torch)" run sh -c '! pip list 2>/dev/null | grep -qi "^nvidia-"'
+check "torch is not installed" run python -c "import importlib.util as u, sys; sys.exit(u.find_spec('torch') is not None)"
 check "app import loads no model libraries" run python -c "import sys, bedhost.main; sys.exit(bool({'torch','fastembed','sentence_transformers','transformers'} & set(sys.modules)))"
 
 exit $FAILED
