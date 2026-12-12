@@ -23,7 +23,8 @@ USAGE_RECORD_DAYS: int = 30
 MAX_FILE_SIZE: int = 1024 * 1024 * 20
 # Decompressed size cap for gzip uploads, so a small gzip cannot expand without bound.
 MAX_UNCOMPRESSED_SIZE: int = 1024 * 1024 * 200
-MAX_REGION_NUMBER: int = 5000000
+# Region embedding servers take at most this many regions per file.
+MAX_REGION_NUMBER: int = 1_000_000
 MAX_BATCH_IDS: int = (
     1000  # /bed/batch and /bed/collection/stats (bbconf's get_batch limit)
 )
