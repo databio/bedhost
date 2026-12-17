@@ -1,50 +1,10 @@
-# Use BEDbase with an AI assistant
+# BEDbase MCP server
 
-AI assistants such as Claude, ChatGPT, and Cursor can search BEDbase and read
-BED files for you. There are two ways to connect them, and you can use either
-or both:
+BEDbase runs a public, read-only MCP server at **`https://api.bedbase.org/mcp`** (Streamable HTTP, no key needed). It lets AI agents search BEDbase and read BED files.
 
-1. **Connect the MCP server.** The assistant gets read-only BEDbase tools and
-   can answer questions like "find CTCF ChIP-seq files in K562" directly.
-2. **Give it the SKILL.md file.** One page that teaches any assistant that can
-   fetch a URL or run `curl` how to use the BEDbase API.
+To connect your agent to it, see [Use BEDbase with AI agents](/bedbase/user/use-with-ai/). This page lists the tools, and explains how to run the server yourself.
 
-## Option 1: connect the MCP server
-
-BEDbase runs a public, read-only MCP server at:
-
-**`https://api.bedbase.org/mcp`** (Streamable HTTP, no key needed)
-
-**Claude Code:**
-
-```bash
-claude mcp add --transport http bedbase https://api.bedbase.org/mcp
-```
-
-**Claude Desktop or claude.ai:** open Settings, then Connectors, choose
-"Add custom connector", and enter `https://api.bedbase.org/mcp`.
-
-**Cursor and other clients** that take a JSON config:
-
-```json
-{
-  "mcpServers": {
-    "bedbase": { "url": "https://api.bedbase.org/mcp" }
-  }
-}
-```
-
-Then ask things like:
-
-> Find ATAC-seq BED files from human liver on hg38.
-
-> What is in BED file 025632a0aad9b01543f6415c471995bd, and which files are most similar to it?
-
-> Which BEDsets come from ENCODE, and how many files are in each?
-
-> Show me the regions of that file in chr1:1,000,000-1,100,000.
-
-### Tools
+## Tools
 
 Every tool is read-only.
 
@@ -63,24 +23,9 @@ Every tool is read-only.
 | `list_exports` | Bulk metadata exports (Parquet) for offline analysis |
 
 Results come in pages. Each page starts with a short summary, and the
-assistant passes `next_page_token` back to get more.
+agent passes `next_page_token` back to get more.
 
-## Option 2: give the assistant SKILL.md
-
-**<https://bedbase.org/SKILL.md>** covers searching, reading metadata and
-statistics, reading regions, and downloading files with the HTTP API. Tell the
-assistant to read it:
-
-> Read https://bedbase.org/SKILL.md, then find CTCF ChIP-seq BED files in K562 on hg38 and download the top one.
-
-This works with any assistant that can fetch a web page or run shell
-commands. It is also the better choice when you want the assistant to download
-files or write code against the API, since the MCP tools only read.
-
-For a short index of everything BEDbase offers AI agents, see
-<https://bedbase.org/llms.txt>.
-
-## Run the MCP server yourself
+## Running the MCP server yourself
 
 The MCP server is part of bedhost, in the optional `mcp` extra:
 
