@@ -11,6 +11,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - The region model (`path.region2vec`) now also comes from an embedding server: the production configs set `embedding_server.region_url` from AWS SSM (`EMBEDDING_REGION_URL`). bedhost no longer loads any embedding model, so it uses much less memory, and the Docker image no longer has torch. BED embeddings and search results stay the same.
 - **Breaking:** `/v1/bed/embed`, `/v1/bed/umap`, and `/v1/bed/search/bed` take at most 1,000,000 regions per file (before: 5,000,000). Larger files return 413.
 - By default, `/v1/bed/umap` no longer runs a UMAP model. It places a file among its most similar BED files on the published map, and returns 422 when fewer than 3 of them are on the map. The production configs no longer set `path.umap_model`, so bedhost does not load that model.
+- The reference genome validator loads on the first `/v1/bed/analyze-genome` request instead of at startup, so bedhost starts with about 130 MB less memory.
 - Requires bbconf 0.18.0.
 
 ### Fixed
