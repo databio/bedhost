@@ -2,6 +2,14 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [Unreleased]
+
+### Changed
+- `/v1/bed/umap` no longer runs a UMAP model. It places a file among its most similar BED files on the published map, and returns 422 when fewer than 3 of them are on the map. The production configs no longer set `path.umap_model`, so bedhost does not load that model.
+
+### Fixed
+- An uploaded BED file now appears in the right place on the website's UMAP. Before, `/v1/bed/umap` used a model made for an older map with a different layout.
+
 ## [0.16.1] - 2026-12-01
 
 ### Fixed

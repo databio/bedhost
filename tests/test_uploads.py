@@ -26,7 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from gtars.models import RegionSet  # noqa: E402
 
-from bedhost import const  # noqa: E402
+from bedhost import const, umap_approx  # noqa: E402
 from bedhost.dependencies import get_bbagent  # noqa: E402
 from bedhost.routers import bed_api  # noqa: E402
 from bedhost.uploads import save_upload, upload_size_guard  # noqa: E402
@@ -36,6 +36,9 @@ REAL_TMP = os.path.realpath(tempfile.gettempdir())
 
 ROUTES = ["/v1/bed/embed", "/v1/bed/umap", "/v1/bed/search/bed"]
 
+# BED ids that are on the (fake) map used by /v1/bed/umap.
+MAP_IDS = [c * 32 for c in "abc"]
+
 VALID_BED = b"chr1\t100\t200\nchr1\t300\t450\nchr2\t1000\t1500\n"
 NARROW_BED = b"chr1\t100\t101\nchr1\t200\t202\nchr2\t300\t303\n"
 
@@ -44,16 +47,17 @@ NARROW_BED = b"chr1\t100\t101\nchr1\t200\t202\nchr2\t300\t303\n"
 def fake_agent():
     bed = MagicMock()
     bed._embed_file.return_value = np.array([[0.1, 0.2]])
-    bed._get_umap_file.return_value = np.array([[0.1, 0.2]])
     bed.bed_to_bed_search.return_value = BedListSearchResult(
         count=0, limit=10, offset=0, results=[]
     )
     config = SimpleNamespace(
         qdrant_file_backend=object(),
         r2v_encoder=object(),
-        umap_encoder=object(),
-        b2b_search_interface=object(),
+        b2b_search_interface=MagicMock(),
     )
+    config.b2b_search_interface.query_search.return_value = [
+        {"id": str(uuid.UUID(bed_id))} for bed_id in MAP_IDS
+    ]
     return SimpleNamespace(bed=bed, config=config)
 
 
@@ -72,6 +76,16 @@ def _build_app(fake_agent) -> FastAPI:
     return app
 
 
+@pytest.fixture(autouse=True)
+def map_positions(monkeypatch):
+    """Use a three-file map instead of downloading the published one."""
+    positions = umap_approx.MapPositions(
+        ids=np.array(MAP_IDS, dtype="S32"),
+        xy=np.array([[0, 0], [0.25, 0.5], [0.5, 0.75]], dtype=np.float32),
+    )
+    monkeypatch.setattr(umap_approx, "_positions", positions)
+
+
 @pytest.fixture
 def client(fake_agent):
     return TestClient(_build_app(fake_agent))
@@ -88,7 +102,8 @@ def upload_tmp(tmp_path, monkeypatch):
 
 def _agent_called(fake_agent) -> bool:
     b = fake_agent.bed
-    return b._embed_file.called or b._get_umap_file.called or b.bed_to_bed_search.called
+    search = fake_agent.config.b2b_search_interface.query_search
+    return b._embed_file.called or b.bed_to_bed_search.called or search.called
 
 
 # --- path traversal -------------------------------------------------------
@@ -273,6 +288,9 @@ def test_valid_upload_returns_results(client, fake_agent):
     res = client.post("/v1/bed/embed", files={"file": ("a.bed", VALID_BED)})
     assert res.status_code == 200
     assert res.json() == [0.1, 0.2]
+    res = client.post("/v1/bed/umap", files={"file": ("a.bed", VALID_BED)})
+    assert res.status_code == 200
+    assert res.json() == [0.25, 0.5]
     res = client.post("/v1/bed/search/bed", files={"file": ("a.bed", VALID_BED)})
     assert res.status_code == 200
     assert res.json()["count"] == 0
@@ -282,7 +300,7 @@ def test_valid_upload_returns_results(client, fake_agent):
     "route, attr",
     [
         ("/v1/bed/embed", "r2v_encoder"),
-        ("/v1/bed/umap", "umap_encoder"),
+        ("/v1/bed/umap", "b2b_search_interface"),
         ("/v1/bed/search/bed", "b2b_search_interface"),
     ],
 )

@@ -25,7 +25,7 @@ from bedboss.refgenome_validator.main import ReferenceValidator
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response
 
-from .. import _LOGGER
+from .. import _LOGGER, umap_approx
 from ..const import (
     BIGBED_TIMEOUT_SECONDS,
     EXAMPLE_BED,
@@ -406,7 +406,7 @@ def embed_bed_file(
 
 @router.post(
     "/umap",
-    summary="Get UMAP coordinates for a bed file.",
+    summary="Get a bed file's position on the UMAP.",
     response_model=list[float],
 )
 def umap_bed_file(
@@ -414,13 +414,35 @@ def umap_bed_file(
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> list[float]:
     """
-    Compute UMAP coordinates for bed file
+    Get the `[x, y]` position of a bed file on the UMAP shown at bedbase.org.
+
+    The position is approximate: the file is placed among its most similar BED
+    files on the map. Returns 422 if too few similar files are on the map.
     """
-    _LOGGER.info("Computing UMAP coordinates for file..")
-    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "umap_encoder")
+    _LOGGER.info("Placing file on the UMAP..")
+    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file) as region_set:
-        coordinates = bbagent.bed._get_umap_file(region_set)
-    return coordinates.tolist()[0]
+        # Straight to the index: only ids are needed, and bbconf's
+        # bed_to_bed_search runs a database query for every result.
+        hits = bbagent.config.b2b_search_interface.query_search(
+            region_set, limit=MAX_SEARCH_LIMIT, with_payload=False, with_vectors=False
+        )
+    # Qdrant returns BED ids as dashed UUIDs.
+    neighbour_ids = [str(hit["id"]).replace("-", "") for hit in hits]
+    try:
+        return umap_approx.place(umap_approx.get_positions(), neighbour_ids)
+    except umap_approx.PositionsUnavailable as e:
+        _LOGGER.error(f"UMAP positions unavailable: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="The UMAP positions could not be loaded. Please try again later.",
+        )
+    except umap_approx.TooFewNeighbours as e:
+        _LOGGER.warning(f"Could not place file on the UMAP: {e}")
+        raise HTTPException(
+            status_code=422,
+            detail="Could not place this file on the UMAP: too few similar files are on it.",
+        )
 
 
 @router.post(
