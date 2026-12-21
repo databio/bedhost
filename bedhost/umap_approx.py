@@ -25,6 +25,14 @@ MIN_NEIGHBOURS: int = 3
 # Neighbours this close on the map (in map units; the map is about 32 wide)
 # count as one group.
 GROUP_RADIUS: float = 1.0
+# The website draws an upload as a cloud: one Gaussian on each match, with this
+# width (sigma, in map units) times the spread of the group, and at least the
+# minimum. The spread is the median distance from the point to the matches in
+# its group. The website shades the area that holds 90% of the cloud. For 400
+# files already on the map, that area held the file's own position 91% of the
+# time.
+CLOUD_WIDTH_PER_SPREAD: float = 0.5
+CLOUD_MIN_WIDTH: float = 0.02
 DOWNLOAD_TIMEOUT: tuple[int, int] = (5, 30)  # seconds to connect, to read
 
 
@@ -41,6 +49,14 @@ class MapPositions(NamedTuple):
 
     ids: np.ndarray  # BED ids, sorted, dtype S32
     xy: np.ndarray  # float32, shape (n, 2)
+
+
+class Placement(NamedTuple):
+    """Where a file goes on the map, and the matches that put it there."""
+
+    point: np.ndarray  # shape (2,): the file's [x, y]
+    matches: np.ndarray  # shape (k, 2): the matches used, nearest first
+    group: np.ndarray  # bool, shape (k,): the matches in the chosen group
 
 
 _positions: MapPositions | None = None
@@ -91,8 +107,8 @@ def get_positions() -> MapPositions:
     return _positions
 
 
-def place(positions: MapPositions, neighbour_ids: Sequence[str]) -> list[float]:
-    """Return the ``[x, y]`` position for a file with these neighbours.
+def place(positions: MapPositions, neighbour_ids: Sequence[str]) -> Placement:
+    """Place a file with these neighbours on the map.
 
     Uses the nearest ``NEIGHBOURS_USED`` that are on the map. The neighbour with
     the most others within ``GROUP_RADIUS`` (the nearer one on a tie) defines the
@@ -119,5 +135,16 @@ def place(positions: MapPositions, neighbour_ids: Sequence[str]) -> list[float]:
     xy = positions.xy[rows]
     distances = np.linalg.norm(xy[:, None] - xy[None], axis=2)
     close = distances < GROUP_RADIUS
-    center = int(np.argmax(close.sum(axis=1)))
-    return np.median(xy[close[center]], axis=0).tolist()
+    group = close[int(np.argmax(close.sum(axis=1)))]
+    return Placement(point=np.median(xy[group], axis=0), matches=xy, group=group)
+
+
+def cloud_width(placement: Placement) -> float:
+    """Width (sigma, in map units) of each Gaussian in the website's cloud.
+
+    Matches that sit close together give a tight cloud. See ``CLOUD_WIDTH_PER_SPREAD``.
+    """
+    spread = np.median(
+        np.linalg.norm(placement.matches[placement.group] - placement.point, axis=1)
+    )
+    return max(CLOUD_MIN_WIDTH, CLOUD_WIDTH_PER_SPREAD * float(spread))

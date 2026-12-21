@@ -6,6 +6,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 - `/v1/bed/umap` takes `method`: `umap-approx` (default) or `umap`.
+- `/v1/bed/umap` takes `cloud=true` and then returns `{x, y, matches, width}`: the file's closest matches on the map and the width of the cloud the website draws around it. Without it, the route still returns `[x, y]`.
+- The website draws an uploaded file on the map as a shaded cloud built from its closest matches. A file whose matches sit in two places shows both. After an upload, the map zooms out to show the whole cloud.
 
 ### Changed
 - The region model (`path.region2vec`) now also comes from an embedding server: the production configs set `embedding_server.region_url` from AWS SSM (`EMBEDDING_REGION_URL`). bedhost no longer loads any embedding model, so it uses much less memory, and the Docker image no longer has torch. BED embeddings and search results stay the same.
@@ -17,6 +19,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 ### Fixed
 - An uploaded BED file now appears in the right place on the website's UMAP. Before, `/v1/bed/umap` used a model made for an older map with a different layout.
 - When the Qdrant vector index is off or can't be reached, similar files, embeddings, BED file search, and text search return 503 instead of 500, and the MCP tools report `unavailable`.
+- The website says why an uploaded file could not be placed on the map (too few similar files are on it, or the service is down). Before, it showed nothing.
+- An uploaded file shows on the website's map again. The website added it to its copy of the map with the wrong columns, so every upload failed.
 
 ## [0.16.1] - 2026-12-01
 

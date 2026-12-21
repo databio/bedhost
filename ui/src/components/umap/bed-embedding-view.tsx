@@ -7,7 +7,9 @@ import { useBedCart } from '../../contexts/bedcart-context';
 import { components } from '../../../bedbase-types';
 import { AtlasTooltip } from './atlas-tooltip';
 import { useMosaicCoordinator } from '../../contexts/mosaic-coordinator-context';
-import { useBedUmap } from '../../queries/useBedUmap';
+import { useBedUmap, umapErrorMessage } from '../../queries/useBedUmap';
+import { UploadCloudOverlay, cloudFor, cloudViewport } from './upload-cloud';
+import type { Cloud } from './upload-cloud';
 import { EmbeddingStats } from './embedding-stats';
 
 type SearchResponse = components['schemas']['BedListSearchResult'];
@@ -23,7 +25,7 @@ export const BEDEmbeddingView = (props: Props) => {
   const { bedId, neighbors, showNeighbors, enableUpload } = props;
   const { coordinator, initializeData, addCustomPoint, deleteCustomPoint, webglStatus } = useMosaicCoordinator();
   const { addMultipleBedsToCart } = useBedCart();
-  const { mutateAsync: getUmapCoordinates } = useBedUmap();
+  const { mutateAsync: getUmapPlacement } = useBedUmap();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -43,6 +45,8 @@ export const BEDEmbeddingView = (props: Props) => {
   const [dataVersion, setDataVersion] = useState(0);
   const [pendingSelection, setPendingSelection] = useState<any[] | null>(null);
   const [uploadButtonText, setUploadButtonText] = useState('Upload BED');
+  const [uploadCloud, setUploadCloud] = useState<Cloud | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [pinnedCategories, setPinnedCategories] = useState<Set<any>>(new Set());
   const [pinGrouping, setPinGrouping] = useState<string>(colorGrouping);
 
@@ -61,20 +65,27 @@ export const BEDEmbeddingView = (props: Props) => {
   const filter = useMemo(() => vg.Selection.intersect(), []);
   const legendFilterSource = useMemo(() => ({}), []);
   const neighborIDs = useMemo(() => neighbors?.results?.map((result) => result.id), [neighbors]);
+  const cloudOverlay = useMemo(
+    () => (uploadCloud ? { class: UploadCloudOverlay, props: { cloud: uploadCloud } } : null),
+    [uploadCloud],
+  );
 
   const centerOnPoint = (point: any, scale: number = 1) => {
     setTooltipPoint(point);
-    setViewportState({
-      x: point.x,
-      y: point.y,
-      scale: scale,
-    });
+    // For the upload, show its whole cloud, zoomed in no further than `scale`.
+    setViewportState(
+      point.identifier === 'custom_point' && uploadCloud
+        ? cloudViewport(uploadCloud, point, containerWidth, embeddingHeight, scale)
+        : { x: point.x, y: point.y, scale: scale },
+    );
   };
 
   const handleFileRemove = async () => {
     try {
       await deleteCustomPoint();
       setUploadedFilename('');
+      setUploadCloud(null);
+      setUploadError(null);
 
       coordinator.clear();
       const updatedLegend = await fetchLegendItems(coordinator);
@@ -96,48 +107,43 @@ export const BEDEmbeddingView = (props: Props) => {
     if (!file) return;
 
     setUploadButtonText('Uploading...');
+    setUploadError(null);
 
     try {
-      const coordinates = await getUmapCoordinates(file);
+      const placement = await getUmapPlacement(file);
+      await addCustomPoint(placement.x, placement.y);
+      setUploadCloud(cloudFor(placement));
+      setUploadedFilename(file.name);
 
-      if (coordinates.length >= 2) {
-        await addCustomPoint(coordinates[0], coordinates[1]);
-        setUploadedFilename(file.name);
+      // Clear coordinator cache and refresh legend
+      coordinator.clear();
+      const updatedLegend = await fetchLegendItems(coordinator);
+      setLegendItems(updatedLegend);
 
-        // Clear coordinator cache and refresh legend
-        coordinator.clear();
-        const updatedLegend = await fetchLegendItems(coordinator);
-        setLegendItems(updatedLegend);
+      // Query the uploaded point
+      const customPoint: any = await coordinator.query(
+        `SELECT
+          x, y,
+          ${colorGrouping} as category,
+          name as text,
+          id as identifier,
+          {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
+          FROM data
+          WHERE id = 'custom_point'`,
+        { type: 'json' },
+      );
 
-        // await new Promise(resolve => setTimeout(resolve, 150));
+      if (customPoint && customPoint.length > 0) {
+        // Prepare selection to apply after remount
+        const newSelection = selectedPoints.filter((p: any) => p.identifier !== 'custom_point');
+        newSelection.push(customPoint[0]);
+        setPendingSelection(newSelection);
 
-        // Query the uploaded point
-        const customPoint: any = await coordinator.query(
-          `SELECT
-            x, y,
-            ${colorGrouping} as category,
-            name as text,
-            id as identifier,
-            {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
-            FROM data
-            WHERE id = 'custom_point'`,
-          { type: 'json' },
-        );
-
-        if (customPoint && customPoint.length > 0) {
-          // console.log('Custom point queried:', customPoint[0]);
-
-          // Prepare selection to apply after remount
-          const newSelection = selectedPoints.filter((p: any) => p.identifier !== 'custom_point');
-          newSelection.push(customPoint[0]);
-          setPendingSelection(newSelection);
-
-          // Force remount to show new point
-          setDataVersion((v) => v + 1);
-        }
+        // Force remount to show new point
+        setDataVersion((v) => v + 1);
       }
     } catch (error) {
-      console.error('Error getting UMAP coordinates:', error);
+      setUploadError(umapErrorMessage(error));
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -517,6 +523,7 @@ export const BEDEmbeddingView = (props: Props) => {
                     />
                   </span>
                 )}
+                {!!uploadError && <span className='text-danger fw-normal ms-2'>{uploadError}</span>}
                 <button
                   className='btn btn-primary btn-xs ms-1'
                   onClick={() => {
@@ -582,6 +589,7 @@ export const BEDEmbeddingView = (props: Props) => {
                     selection={selectedPoints}
                     onSelection={handlePointSelection}
                     onRangeSelection={(e) => handleRangeSelection(coordinator, e)}
+                    customOverlay={cloudOverlay}
                   />
                 )}
               </div>
