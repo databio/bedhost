@@ -15,6 +15,7 @@ from bbconf.exceptions import (
     EmbeddingServerError,
     MissingObjectError,
     MissingThumbnailError,
+    QdrantInstanceNotInitializedError,
 )
 from bedboss.refgenome_validator.main import ReferenceValidator
 from cachetools import TTLCache
@@ -25,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from . import _LOGGER
 from ._version import __version__ as bedhost_version
@@ -292,6 +294,16 @@ async def exc_handler_EmbeddingServerError(req: Request, exc: EmbeddingServerErr
     _LOGGER.error(f"Embedding server error on {req.url.path}: {exc}")
     return JSONResponse(
         status_code=503, content={"detail": "Embedding service unavailable"}
+    )
+
+
+@app.exception_handler(QdrantInstanceNotInitializedError)
+@app.exception_handler(ResponseHandlingException)
+async def exc_handler_vector_search_unavailable(req: Request, exc: Exception):
+    """Qdrant is off, or can not be reached. The detail goes to the log only."""
+    _LOGGER.error(f"Vector search unavailable on {req.url.path}: {exc}")
+    return JSONResponse(
+        status_code=503, content={"detail": "Vector search unavailable"}
     )
 
 

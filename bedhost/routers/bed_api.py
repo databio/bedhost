@@ -1,5 +1,5 @@
 import subprocess
-from typing import Annotated
+from typing import Annotated, Literal
 
 from bbconf.bbagent import BedBaseAgent
 from bbconf.exceptions import (
@@ -355,6 +355,7 @@ def get_bed_neighbours(
     offset: int = Query(0, ge=0, description="Offset (>= 0)"),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
+    _require_ml(bbagent, "qdrant_file_backend")
     try:
         return bbagent.bed.get_neighbours(bed_id, limit=limit, offset=offset)
     except BEDFileNotFoundError as _:
@@ -376,6 +377,7 @@ def get_bed_embedding(
     """
     Returns embeddings for a single BED record.
     """
+    _require_ml(bbagent, "qdrant_file_backend")
     try:
         return bbagent.bed.get_embedding(bed_id)
     except BEDFileNotFoundError as _:
@@ -411,14 +413,32 @@ def embed_bed_file(
 )
 def umap_bed_file(
     file: UploadFile = File(...),
+    method: Literal["umap-approx", "umap"] = Query(
+        "umap-approx",
+        description="umap-approx places the file among its most similar files on the "
+        "bedbase.org map. umap runs this server's own UMAP model, if it has one; its "
+        "coordinates belong to the map that model was made from.",
+    ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> list[float]:
     """
-    Get the `[x, y]` position of a bed file on the UMAP shown at bedbase.org.
+    Get the `[x, y]` position of a bed file on the UMAP.
 
-    The position is approximate: the file is placed among its most similar BED
-    files on the map. Returns 422 if too few similar files are on the map.
+    With `umap-approx` (the default), the position is approximate: the file is
+    placed among its most similar BED files on the map shown at bedbase.org.
+    Returns 422 if too few similar files are on the map. With `umap`, the server
+    projects the file with its own UMAP model, and returns 501 if it has none.
     """
+    if method == "umap":
+        if getattr(bbagent.config, "umap_encoder", None) is None:
+            raise HTTPException(
+                status_code=501,
+                detail="The umap method is not available on this server.",
+            )
+        _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder")
+        with uploaded_region_set(file) as region_set:
+            return bbagent.bed._get_umap_file(region_set).tolist()[0]
+
     _LOGGER.info("Placing file on the UMAP..")
     _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file) as region_set:
@@ -787,7 +807,7 @@ def bed_to_bed_search(
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
     _LOGGER.info("Searching for bedfiles...")
-    _require_ml(bbagent, "b2b_search_interface")
+    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file, validate_for_search=True) as region_set:
         return bbagent.bed.bed_to_bed_search(region_set, limit=limit, offset=offset)
 

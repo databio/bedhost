@@ -4,14 +4,18 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [0.17.0] - unreleased
 
+### Added
+- `/v1/bed/umap` takes `method`: `umap-approx` (default) or `umap`.
+
 ### Changed
 - The region model (`path.region2vec`) now also comes from an embedding server: the production configs set `embedding_server.region_url` from AWS SSM (`EMBEDDING_REGION_URL`). bedhost no longer loads any embedding model, so it uses much less memory, and the Docker image no longer has torch. BED embeddings and search results stay the same.
 - **Breaking:** `/v1/bed/embed`, `/v1/bed/umap`, and `/v1/bed/search/bed` take at most 1,000,000 regions per file (before: 5,000,000). Larger files return 413.
-- `/v1/bed/umap` no longer runs a UMAP model. It places a file among its most similar BED files on the published map, and returns 422 when fewer than 3 of them are on the map. The production configs no longer set `path.umap_model`, so bedhost does not load that model.
+- By default, `/v1/bed/umap` no longer runs a UMAP model. It places a file among its most similar BED files on the published map, and returns 422 when fewer than 3 of them are on the map. The production configs no longer set `path.umap_model`, so bedhost does not load that model.
 - Requires bbconf 0.18.0.
 
 ### Fixed
 - An uploaded BED file now appears in the right place on the website's UMAP. Before, `/v1/bed/umap` used a model made for an older map with a different layout.
+- When the Qdrant vector index is off or can't be reached, similar files, embeddings, BED file search, and text search return 503 instead of 500, and the MCP tools report `unavailable`.
 
 ## [0.16.1] - 2026-12-01
 
