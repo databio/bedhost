@@ -43,17 +43,20 @@ def test_place():
     right = {n: (20 + n / 10, 5.0) for n in range(5, 11)}  # 6 near (20.75, 5)
     positions = _map({**left, **right, 11: (0.3, 0.0), 12: (0.3, 0.0), 13: (0.3, 0.0)})
 
+    def point(order):
+        return place(positions, [_id(n) for n in order]).point
+
     # Two groups: the larger one wins, even when the smaller one is nearer. A
     # plain median would land between them. Files not on the map (99, 0) are
     # skipped, and 11-13 come after the first 10, so they must not count.
     order = [99, 1, 2, 3, 4, 0, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    assert place(positions, [_id(n) for n in order]) == pytest.approx([20.75, 5.0])
+    assert point(order) == pytest.approx([20.75, 5.0])
 
     # Groups of equal size: the one with the nearer neighbour wins.
     order = [6, 1, 2, 3, 5, 7]
-    assert place(positions, [_id(n) for n in order]) == pytest.approx([20.6, 5.0])
+    assert point(order) == pytest.approx([20.6, 5.0])
     order = [1, 6, 2, 3, 5, 7]
-    assert place(positions, [_id(n) for n in order]) == pytest.approx([0.2, 0.0])
+    assert point(order) == pytest.approx([0.2, 0.0])
 
     with pytest.raises(TooFewNeighbours):
         place(positions, [_id(n) for n in (99, 1, 2)])

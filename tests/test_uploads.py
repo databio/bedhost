@@ -296,6 +296,26 @@ def test_valid_upload_returns_results(client, fake_agent):
     assert res.json()["count"] == 0
 
 
+def test_umap_cloud(client, monkeypatch):
+    """cloud=true adds the matches and the cloud width (see umap_approx.CLOUD_WIDTH_PER_SPREAD)."""
+    res = client.post("/v1/bed/umap?cloud=true", files={"file": ("a.bed", VALID_BED)})
+    assert res.status_code == 200
+    body = res.json()
+    assert set(body) == {"x", "y", "matches", "width"}
+    assert [body["x"], body["y"]] == [0.25, 0.5]
+    np.testing.assert_allclose(body["matches"], [[0, 0], [0.25, 0.5], [0.5, 0.75]])
+    # From the point, the group sits 0.56, 0 and 0.35 away: half the median.
+    assert body["width"] == pytest.approx(0.5 * np.hypot(0.25, 0.25))
+
+    # Matches on top of each other: the width stops at the minimum.
+    stacked = umap_approx.MapPositions(
+        ids=np.array(MAP_IDS, dtype="S32"), xy=np.zeros((3, 2), dtype=np.float32)
+    )
+    monkeypatch.setattr(umap_approx, "_positions", stacked)
+    res = client.post("/v1/bed/umap?cloud=true", files={"file": ("a.bed", VALID_BED)})
+    assert res.json()["width"] == umap_approx.CLOUD_MIN_WIDTH
+
+
 def test_umap_method_needs_a_umap_model(client, fake_agent):
     url = "/v1/bed/umap?method=umap"
     res = client.post(url, files={"file": ("a.bed", VALID_BED)})

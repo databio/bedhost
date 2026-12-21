@@ -85,8 +85,12 @@ export const MosaicCoordinatorProvider = ({ children }: { children: ReactNode })
 
     await coordinator.exec([vg.sql`DELETE FROM data WHERE id = 'custom_point'` as any]);
 
+    // Name the columns: the published file's columns (and their order) can change.
     await coordinator.exec([
-      vg.sql`INSERT INTO data VALUES (
+      vg.sql`INSERT INTO data (
+        x, y, id, name, description, assay, cell_line, cell_type,
+        assay_category, cell_line_category, cell_type_category
+      ) VALUES (
         ${x},
         ${y},
         'custom_point',

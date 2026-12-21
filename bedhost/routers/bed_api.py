@@ -48,6 +48,7 @@ from ..data_models import (
     BedDigest,
     ChromLengthUploadModel,
     CollectionStatsRequest,
+    UmapPlacement,
 )
 from ..dependencies import get_bbagent, get_ref_validator
 from ..helpers import count_requests, test_query_parameter
@@ -409,7 +410,7 @@ def embed_bed_file(
 @router.post(
     "/umap",
     summary="Get a bed file's position on the UMAP.",
-    response_model=list[float],
+    response_model=list[float] | UmapPlacement,
 )
 def umap_bed_file(
     file: UploadFile = File(...),
@@ -419,8 +420,14 @@ def umap_bed_file(
         "bedbase.org map. umap runs this server's own UMAP model, if it has one; its "
         "coordinates belong to the map that model was made from.",
     ),
+    cloud: bool = Query(
+        False,
+        description="Return {x, y, matches, width} instead of [x, y]. matches are the "
+        "file's closest files on the map, and width is the standard deviation of the "
+        "Gaussian that bedbase.org draws on each of them. Both are null for method=umap.",
+    ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
-) -> list[float]:
+) -> list[float] | UmapPlacement:
     """
     Get the `[x, y]` position of a bed file on the UMAP.
 
@@ -437,7 +444,8 @@ def umap_bed_file(
             )
         _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder")
         with uploaded_region_set(file) as region_set:
-            return bbagent.bed._get_umap_file(region_set).tolist()[0]
+            x, y = bbagent.bed._get_umap_file(region_set).tolist()[0]
+        return UmapPlacement(x=x, y=y) if cloud else [x, y]
 
     _LOGGER.info("Placing file on the UMAP..")
     _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
@@ -450,7 +458,7 @@ def umap_bed_file(
     # Qdrant returns BED ids as dashed UUIDs.
     neighbour_ids = [str(hit["id"]).replace("-", "") for hit in hits]
     try:
-        return umap_approx.place(umap_approx.get_positions(), neighbour_ids)
+        placement = umap_approx.place(umap_approx.get_positions(), neighbour_ids)
     except umap_approx.PositionsUnavailable as e:
         _LOGGER.error(f"UMAP positions unavailable: {e}")
         raise HTTPException(
@@ -463,6 +471,15 @@ def umap_bed_file(
             status_code=422,
             detail="Could not place this file on the UMAP: too few similar files are on it.",
         )
+    x, y = placement.point.tolist()
+    if not cloud:
+        return [x, y]
+    return UmapPlacement(
+        x=x,
+        y=y,
+        matches=placement.matches.tolist(),
+        width=umap_approx.cloud_width(placement),
+    )
 
 
 @router.post(

@@ -5,6 +5,8 @@ import * as vg from '@uwdata/vgplot';
 
 import { categoryPalette } from '../../utils';
 import { AtlasTooltip } from './atlas-tooltip';
+import { UploadCloudOverlay, cloudViewport } from './upload-cloud';
+import type { Cloud } from './upload-cloud';
 import { useMosaicCoordinator } from '../../contexts/mosaic-coordinator-context';
 
 import { isPointInPolygon } from '../../utils';
@@ -19,6 +21,7 @@ type Props = {
   tooltipInitial?: boolean; // show tooltip for initial selected point
   customCoordinates?: number[] | null;
   customFilename?: string;
+  uploadCloud?: Cloud | null; // drawn around the uploaded file's point
   simpleTooltip?: boolean;
   colorGrouping?: string;
   onLegendItemsChange?: (items: any[]) => void;
@@ -52,6 +55,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     tooltipInitial,
     customCoordinates,
     customFilename,
+    uploadCloud,
     simpleTooltip,
     colorGrouping = 'cell_line_category',
     onLegendItemsChange,
@@ -82,6 +86,10 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
 
   const filter = useMemo(() => vg.Selection.intersect(), []);
   const legendFilterSource = useMemo(() => ({}), []);
+  const cloudOverlay = useMemo(
+    () => (uploadCloud ? { class: UploadCloudOverlay, props: { cloud: uploadCloud } } : null),
+    [uploadCloud],
+  );
 
   const visualSelection = useMemo(() => {
     if (!highlightPoints || highlightPoints.length === 0) return selectedPoints || [];
@@ -103,11 +111,12 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
         setTooltipPoint(point);
       }, 300);
     }
-    setViewportState({
-      x: point.x,
-      y: point.y,
-      scale: scale,
-    });
+    // For the upload, show its whole cloud, zoomed in no further than `scale`.
+    setViewportState(
+      point.identifier === 'custom_point' && uploadCloud
+        ? cloudViewport(uploadCloud, point, containerWidth, height || embeddingHeight || 500, scale)
+        : { x: point.x, y: point.y, scale: scale },
+    );
   };
 
   const centerOnBedId = async (bedId: string, scale: number = 1, reselect: boolean = false) => {
@@ -482,7 +491,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     handleLegendClick,
     queryByCategory,
     clearRangeSelection: () => setRangeSelectionValue(null),
-  }), [filterSelection, colorGrouping, selectedPoints, initialPoint, persistentFilter]);
+  }), [filterSelection, colorGrouping, selectedPoints, initialPoint, persistentFilter, uploadCloud]);
 
   return (
     <>
@@ -525,6 +534,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
                     simpleTooltip: simpleTooltip
                   },
                 }}
+                customOverlay={cloudOverlay}
                 selection={visualSelection}
                 onSelection={handlePointSelection}
                 rangeSelectionValue={rangeSelectionValue}
