@@ -296,12 +296,25 @@ def test_valid_upload_returns_results(client, fake_agent):
     assert res.json()["count"] == 0
 
 
+def test_umap_method_needs_a_umap_model(client, fake_agent):
+    url = "/v1/bed/umap?method=umap"
+    res = client.post(url, files={"file": ("a.bed", VALID_BED)})
+    assert res.status_code == 501, res.text
+    fake_agent.config.umap_encoder = object()
+    fake_agent.bed._get_umap_file.return_value = np.array([[1.5, -2.0]])
+    res = client.post(url, files={"file": ("a.bed", VALID_BED)})
+    assert res.status_code == 200, res.text
+    assert res.json() == [1.5, -2.0]
+
+
 @pytest.mark.parametrize(
     "route, attr",
     [
         ("/v1/bed/embed", "r2v_encoder"),
         ("/v1/bed/umap", "b2b_search_interface"),
         ("/v1/bed/search/bed", "b2b_search_interface"),
+        ("/v1/bed/search/bed", "qdrant_file_backend"),
+        ("/v1/bed/search/bed", "r2v_encoder"),
     ],
 )
 def test_ml_disabled_returns_503(fake_agent, route, attr):
