@@ -17,7 +17,6 @@ from bbconf.exceptions import (
     MissingThumbnailError,
     QdrantInstanceNotInitializedError,
 )
-from bedboss.refgenome_validator.main import ReferenceValidator
 from cachetools import TTLCache
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -96,7 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     Startup:
       - Read BEDBASE_CONFIG from env (raise EnvironmentError if missing).
-      - Build the BedBaseAgent, UsageModel, and ReferenceValidator.
+      - Build the BedBaseAgent and UsageModel.
       - Stash them on app.state for dependency injection.
       - Start the BackgroundScheduler that periodically flushes usage data.
 
@@ -116,17 +115,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.detailed_stats: TTLCache = TTLCache(maxsize=2, ttl=14 * 24 * 60 * 60)
 
-    # Respect BEDHOST_INIT_ML for CI/smoke deployments that don't need the
-    # reference genome validator loaded. Default is to initialize it.
+    # The reference genome validator is built on first use (see
+    # get_ref_validator). BEDHOST_INIT_ML=false turns it off, for CI/smoke
+    # deployments.
     init_ml_env = os.environ.get("BEDHOST_INIT_ML", "true").lower()
-    if init_ml_env in ("0", "false", "no"):
-        _LOGGER.info(
-            "BEDHOST_INIT_ML=false; skipping ReferenceValidator initialization."
-        )
-        app.state.ref_validator = None
-    else:
-        _LOGGER.info("Initializing reference genome validator...")
-        app.state.ref_validator = ReferenceValidator()
+    app.state.ref_validator = None
+    app.state.ref_validator_enabled = init_ml_env not in ("0", "false", "no")
+    if not app.state.ref_validator_enabled:
+        _LOGGER.info("BEDHOST_INIT_ML=false; reference genome validator is off.")
 
     # Read-only guard: when BEDHOST_DISABLE_USAGE_SCHEDULER is truthy, do NOT
     # start the hourly usage-flush job (which writes to the DB). Default (unset)

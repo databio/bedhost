@@ -1,9 +1,10 @@
+import threading
 from statistics import StatisticsError
 
 from bbconf.bbagent import BedBaseAgent
 from bbconf.models.base_models import BinValues, FileStats, GEOStatistics
 from bedboss.refgenome_validator.main import ReferenceValidator
-from fastapi import Request
+from fastapi import HTTPException, Request
 
 from . import _LOGGER
 
@@ -16,8 +17,30 @@ def get_bbagent(request: Request) -> BedBaseAgent:
 #     return request.app.state.usage_data
 
 
-def get_ref_validator(request: Request) -> ReferenceValidator:
-    return request.app.state.ref_validator
+_REF_VALIDATOR_LOCK = threading.Lock()
+
+
+def get_ref_validator(request: Request) -> ReferenceValidator | None:
+    """The reference genome validator, or None when BEDHOST_INIT_ML is off.
+
+    Built on first use: it holds about 130 MB, and only /v1/bed/analyze-genome
+    needs it. A failed build is tried again on the next request.
+    """
+    state = request.app.state
+    if not getattr(state, "ref_validator_enabled", False):
+        return None
+    with _REF_VALIDATOR_LOCK:
+        if state.ref_validator is None:
+            _LOGGER.info("Initializing reference genome validator...")
+            try:
+                state.ref_validator = ReferenceValidator()
+            except Exception as e:
+                _LOGGER.error(f"Reference genome validator failed to load: {e}")
+                raise HTTPException(
+                    status_code=503,
+                    detail="Reference validator unavailable. Please try again later.",
+                )
+    return state.ref_validator
 
 
 def _empty_bin_values() -> BinValues:
