@@ -316,17 +316,6 @@ def test_umap_cloud(client, monkeypatch):
     assert res.json()["width"] == umap_approx.CLOUD_MIN_WIDTH
 
 
-def test_umap_method_needs_a_umap_model(client, fake_agent):
-    url = "/v1/bed/umap?method=umap"
-    res = client.post(url, files={"file": ("a.bed", VALID_BED)})
-    assert res.status_code == 501, res.text
-    fake_agent.config.umap_encoder = object()
-    fake_agent.bed._get_umap_file.return_value = np.array([[1.5, -2.0]])
-    res = client.post(url, files={"file": ("a.bed", VALID_BED)})
-    assert res.status_code == 200, res.text
-    assert res.json() == [1.5, -2.0]
-
-
 @pytest.mark.parametrize(
     "route, attr",
     [

@@ -27,7 +27,7 @@ Now, you can access the service at [http://127.0.0.1:8000](http://127.0.0.1:8000
 ### Building image
 
 - Primary image: `docker build -t databio/bedhost -f Dockerfile .`
-- Dev image `docker build -t databio/bedhost:dev -f dev.Dockerfile .`
+- Dev image `docker build -t databio/bedhost:dev .`
 - Test image: `docker build -t databio/bedhost:dev -f test.Dockerfile .`
 
 Existing images can be found [at dockerhub](https://hub.docker.com/r/databio/bedhost).

@@ -1,5 +1,5 @@
 import subprocess
-from typing import Annotated, Literal
+from typing import Annotated
 
 from bbconf.bbagent import BedBaseAgent
 from bbconf.exceptions import (
@@ -414,41 +414,22 @@ def embed_bed_file(
 )
 def umap_bed_file(
     file: UploadFile = File(...),
-    method: Literal["umap-approx", "umap"] = Query(
-        "umap-approx",
-        description="umap-approx places the file among its most similar files on the "
-        "bedbase.org map. umap runs this server's own UMAP model, if it has one; its "
-        "coordinates belong to the map that model was made from.",
-    ),
     cloud: bool = Query(
         False,
         description="Return {x, y, matches, width} instead of [x, y]. matches are the "
         "file's closest files on the map, and width is the standard deviation of the "
-        "Gaussian that bedbase.org draws on each of them. Both are null for method=umap.",
+        "Gaussian that bedbase.org draws on each of them.",
     ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> list[float] | UmapPlacement:
     """
     Get the `[x, y]` position of a bed file on the UMAP.
 
-    With `umap-approx` (the default), the position is approximate: the file is
-    placed among its most similar BED files on the map shown at bedbase.org.
-    Returns 422 if too few similar files are on the map, or if the embedding server
-    refuses the file (413 when the server says it is too large), with the reason in
-    `detail`. With `umap`, the server
-    projects the file with its own UMAP model, and returns 501 if it has none.
+    The position is approximate: the file is placed among its most similar BED
+    files on the map shown at bedbase.org. Returns 422 if too few similar files are
+    on the map, or if the embedding server refuses the file (413 when the server
+    says it is too large), with the reason in `detail`.
     """
-    if method == "umap":
-        if getattr(bbagent.config, "umap_encoder", None) is None:
-            raise HTTPException(
-                status_code=501,
-                detail="The umap method is not available on this server.",
-            )
-        _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder")
-        with uploaded_region_set(file) as region_set:
-            x, y = bbagent.bed._get_umap_file(region_set).tolist()[0]
-        return UmapPlacement(x=x, y=y) if cloud else [x, y]
-
     _LOGGER.info("Placing file on the UMAP..")
     _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file) as region_set:

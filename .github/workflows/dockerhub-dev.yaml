@@ -20,6 +20,6 @@ jobs:
     - name: Push to DockerHub
       uses: docker/build-push-action@v5
       with:
-        file: ./dev.Dockerfile
+        file: ./Dockerfile
         push: true
         tags: "databio/bedhost:dev"

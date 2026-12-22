@@ -2,6 +2,15 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [Unreleased]
+
+### Removed
+- `/v1/bed/umap` no longer takes `method`. Its `umap` value ran the server's own UMAP model, which no deployed server has and nothing called.
+- `dev.Dockerfile`, a byte-for-byte copy of `Dockerfile`. The dev workflows build `Dockerfile`.
+
+### Changed
+- Requires bbconf 0.18.3.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added

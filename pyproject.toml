@@ -31,9 +31,9 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
-    "bbconf>=0.18.1",
+    "bbconf>=0.18.3",
     # imported directly (bedhost/routers/base_api.py, bedhost/main.py, bedhost/mcp/tools.py).
-    # Plain geniml, no extras, so torch stays out. Bounds match bbconf 0.18.1.
+    # Plain geniml, no extras, so torch stays out. Bounds match bbconf 0.18.3.
     "geniml>=0.9.0",
     "qdrant-client>=1.16.1",
     "fastapi>=0.103.0",
@@ -65,7 +65,7 @@ bedhost-mcp = "bedhost.mcp.stdio:main"
 mcp = ["mcp[cli]>=2.2.0"]
 # run the embedding models in-process instead of calling embedding servers
 local = [
-    "bbconf[local]>=0.18.1",
+    "bbconf[local]>=0.18.3",
 ]
 test = [
     "pytest",

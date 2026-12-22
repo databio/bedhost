@@ -107,13 +107,11 @@ class UmapPlacement(BaseModel):
 
     x: float
     y: float
-    matches: list[tuple[float, float]] | None = Field(
-        None,
+    matches: list[tuple[float, float]] = Field(
         description="Positions of the file's closest matches on the map, nearest "
-        "first (up to 10). Null for method=umap.",
+        "first (up to 10).",
     )
-    width: float | None = Field(
-        None,
+    width: float = Field(
         description="Standard deviation, in map units, of the Gaussian drawn on "
-        "each match. Null for method=umap.",
+        "each match.",
     )
