@@ -5,6 +5,7 @@ import type { EmbeddingPlotRef } from './embedding-plot.tsx';
 import { EmbeddingLegend } from './embedding-legend.tsx';
 import { EmbeddingTable } from './embedding-table.tsx';
 import { useBedCart } from '../../contexts/bedcart-context';
+import { categoryColorsFor } from '../../utils';
 import { useBedUmap, umapErrorMessage } from '../../queries/useBedUmap.ts';
 import type { UmapPlacement } from '../../queries/useBedUmap.ts';
 import { cloudFor } from './upload-cloud.ts';
@@ -66,6 +67,8 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
   const [backdropVisible, setBackdropVisible] = useState(false);
   const [embeddingHeight, setEmbeddingHeight] = useState(500);
   const [legendItems, setLegendItems] = useState<any[]>([]);
+  // Greys UNKNOWN, as on /umap. To keep its palette colour here, use categoryColorsFor([]).
+  const categoryColors = useMemo(() => categoryColorsFor(legendItems), [legendItems]);
   const [filterSelection, setFilterSelection] = useState<any>(null);
   const [colorGrouping, setColorGrouping] = useState('cell_line_category');
   const [selectedPoints, setSelectedPoints] = useState<any[]>([]);
@@ -414,7 +417,9 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
                       }, 500);
                     }}
                   >
-                    {addedToCart ? 'Adding...' : `Add ${effectiveSelection.length} to Cart`}
+                    {addedToCart
+                      ? 'Adding...'
+                      : `Add ${effectiveSelection.filter((p) => p.identifier !== 'custom_point').length} to Cart`}
                   </span>
                 </span>
               ) : (
@@ -431,6 +436,7 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
                 tooltipInitial={state === 'compact' ? tooltipInitial : true}
                 customCoordinates={customCoordinates}
                 uploadCloud={uploadCloud}
+                categoryColors={categoryColors}
                 customFilename={file?.name || undefined}
                 simpleTooltip={state === 'compact' ? simpleTooltip : false}
                 colorGrouping={colorGrouping}
@@ -466,6 +472,7 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
               {embeddingPlotRef && (
                 <EmbeddingLegend
                   legendItems={legendItems}
+                  categoryColors={categoryColors}
                   filterSelection={filterSelection}
                   handleLegendClick={(item) => embeddingPlotRef.current?.handleLegendClick(item)}
                   colorGrouping={colorGrouping}

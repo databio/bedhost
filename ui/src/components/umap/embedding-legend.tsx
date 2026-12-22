@@ -1,5 +1,3 @@
-import { categoryPalette } from "../../utils";
-
 type LegendItem = {
   category: string;
   name: string;
@@ -7,6 +5,7 @@ type LegendItem = {
 
 type Props = {
   legendItems: LegendItem[];
+  categoryColors: string[];
   filterSelection: any;
   handleLegendClick: (item: LegendItem) => void;
   colorGrouping: string;
@@ -18,7 +17,7 @@ type Props = {
 };
 
 export const EmbeddingLegend = (props: Props) => {
-  const { legendItems, filterSelection, handleLegendClick, colorGrouping, setColorGrouping, onSaveCategory, persistentFilter, onPinFilter, onClearPersistentFilter } = props;
+  const { legendItems, categoryColors, filterSelection, handleLegendClick, colorGrouping, setColorGrouping, onSaveCategory, persistentFilter, onPinFilter, onClearPersistentFilter } = props;
 
   return (
     <div className='card mb-2 border overflow-hidden' style={{ maxHeight: `calc(100vh - 93.6px)` }}>
@@ -89,7 +88,7 @@ export const EmbeddingLegend = (props: Props) => {
               >
                 <td className='d-flex justify-content-between align-items-center' style={{ height: '30px' }}>
                   <span>
-                    <i className='bi bi-square-fill me-3' style={{ color: categoryPalette[item.category] }} />
+                    <i className='bi bi-square-fill me-3' style={{ color: categoryColors[item.category] }} />
                     {item.name}
                   </span>
                   {filterSelection?.category === item.category && (

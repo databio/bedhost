@@ -9,6 +9,12 @@ export default defineConfig({
   build: {
     target: 'esnext', // Ensure ESNext target for WASM support
   },
+  optimizeDeps: {
+    // gtars loads its .wasm with new URL(..., import.meta.url). Pre-bundled into
+    // node_modules/.vite/deps, that URL names a file that is not there, and the dev
+    // server answers with index.html.
+    exclude: ['@databio/gtars'],
+  },
   worker: {
     format: 'es', // Use ES module format for workers (required for dynamic imports in workers)
     plugins: () => [wasm(), topLevelAwait()],
