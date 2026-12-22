@@ -42,12 +42,11 @@ const queryClient = new QueryClient({
   queryCache: new QueryCache({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     onError: (error: any) => {
-      if (error.response && error.response.status === 413) {
-        toast.error(`${error.response.data.detail}`);
-        return;
-      }
-      if (error.response && error.response.status === 415) {
-        toast.error(`${error.response.data.detail}`);
+      // An upload the server refused (too large, not a BED file, or refused by the
+      // embedding server): show its reason.
+      const detail = error.response?.data?.detail;
+      if ([413, 415, 422].includes(error.response?.status) && typeof detail === 'string') {
+        toast.error(detail);
         return;
       }
       //

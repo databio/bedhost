@@ -12,6 +12,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from bbconf.exceptions import (
     BEDFileNotFoundError,
     BedSetNotFoundError,
+    EmbeddingInputError,
     EmbeddingServerError,
     MissingObjectError,
     MissingThumbnailError,
@@ -290,6 +291,18 @@ async def exc_handler_EmbeddingServerError(req: Request, exc: EmbeddingServerErr
     _LOGGER.error(f"Embedding server error on {req.url.path}: {exc}")
     return JSONResponse(
         status_code=503, content={"detail": "Embedding service unavailable"}
+    )
+
+
+@app.exception_handler(EmbeddingInputError)
+async def exc_handler_EmbeddingInputError(req: Request, exc: EmbeddingInputError):
+    """The embedding server refused the uploaded input: the caller's problem, not an outage."""
+    _LOGGER.warning(
+        f"Embedding server refused the input on {req.url.path}: {exc.status} {exc.reason}"
+    )
+    return JSONResponse(
+        status_code=413 if exc.status == 413 else 422,
+        content={"detail": exc.reason},
     )
 
 
