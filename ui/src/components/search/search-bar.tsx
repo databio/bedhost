@@ -67,6 +67,7 @@ export const SearchBar = (props: Props) => {
               {file ? (
                 <>
                   <input
+                    key='file-name'
                     className='form-control border cursor-pointer'
                     type='text'
                     value={file.name}
@@ -116,6 +117,7 @@ export const SearchBar = (props: Props) => {
                 </>
               ) : (
                 <input
+                  key='file-picker'
                   ref={fileInputRef}
                   className='form-control border'
                   type='file'

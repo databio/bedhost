@@ -150,28 +150,33 @@ export function cloudViewport(cloud: Cloud, point: { x: number; y: number }, vie
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, scale: Math.min(maxScale, (2 * fit) / Math.max(viewWidth, viewHeight)) };
 }
 
-type OverlayProps = { proxy: OverlayProxy; cloud: Cloud };
+type OverlayProps = { proxy: OverlayProxy; cloud: Cloud | null; point: { x: number; y: number } };
 
-/** Draws the cloud over the map's points, as embedding-atlas's `customOverlay`. Called again on every pan and zoom. */
+/**
+ * Draws the upload's cloud, if there is one, and a ring at the upload's point over the
+ * map's points, as embedding-atlas's `customOverlay`. Called again on every pan and zoom.
+ */
 export class UploadCloudOverlay {
   private svg = document.createElementNS(SVG_NS, 'svg');
   private shapes = document.createElementNS(SVG_NS, 'g');
   private dots = document.createElementNS(SVG_NS, 'g');
+  private marker = svgElement('circle', { r: 7, fill: 'none', stroke: '#212529', 'stroke-width': 2 });
   private cloud: Cloud | null = null;
 
   constructor(node: HTMLDivElement, props: OverlayProps) {
     this.svg.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none';
-    this.svg.append(this.shapes, this.dots);
+    this.svg.append(this.shapes, this.dots, this.marker);
     node.append(this.svg);
     this.update(props);
   }
 
-  update({ proxy, cloud }: OverlayProps) {
+  update({ proxy, cloud, point }: OverlayProps) {
     if (cloud !== this.cloud) {
       this.cloud = cloud;
+      const paths = cloud?.paths ?? [];
       this.shapes.replaceChildren(
-        ...cloud.paths.map((d, i) => {
-          const edge = i === cloud.paths.length - 1;
+        ...paths.map((d, i) => {
+          const edge = i === paths.length - 1;
           return svgElement('path', {
             d,
             fill: CLOUD_COLOR,
@@ -190,7 +195,7 @@ export class UploadCloudOverlay {
     const ky = proxy.location(0, 1).y - o.y;
     this.shapes.setAttribute('transform', `matrix(${kx} 0 0 ${ky} ${o.x} ${o.y})`);
     this.dots.replaceChildren(
-      ...cloud.patches
+      ...(cloud?.patches ?? [])
         .filter((p) => p.size * kx < CLOUD_MIN_PATCH_PX)
         .map((p) => {
           const c = proxy.location(p.x, p.y);
@@ -205,6 +210,9 @@ export class UploadCloudOverlay {
           });
         }),
     );
+    const m = proxy.location(point.x, point.y);
+    this.marker.setAttribute('cx', String(m.x));
+    this.marker.setAttribute('cy', String(m.y));
   }
 
   destroy() {
