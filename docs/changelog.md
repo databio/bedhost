@@ -12,7 +12,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - `interactive.py`, a scratch script for the old bi-vector search that no longer ran.
 
 ### Changed
-- Requires bbconf 0.18.3.
+- Requires bbconf 0.19.0, which no longer brings UMAP (numba, umap-learn, scikit-learn), so the image is about 400 MB smaller.
 
 ## [0.17.0] - 2026-12-22
 
