@@ -22,7 +22,6 @@ qdrant:
   port: 6333
   api_key: $QDRANT_API_KEY
   file_collection: bedbase
-  text_collection: bed_text
   hybrid_collection: bedbase_sparse_collection
 server:
   host: 0.0.0.0

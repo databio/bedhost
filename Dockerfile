@@ -32,9 +32,7 @@ RUN python -m compileall -q /app/bedhost
 
 # Unprivileged runtime user. /app and site-packages stay root-owned (read-only to the app).
 RUN useradd --system --uid 10001 --user-group --create-home --home-dir /home/bedhost --shell /usr/sbin/nologin bedhost
-# NUMBA_CACHE_DIR: the UMAP projection (umap-learn) compiles numba code on first use
 ENV HOME=/home/bedhost \
-    NUMBA_CACHE_DIR=/home/bedhost/.cache/numba \
     LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2
 USER bedhost
 
