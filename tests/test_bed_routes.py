@@ -12,7 +12,10 @@ import pytest
 pytest.importorskip("bedboss")
 pytest.importorskip("bbconf")
 
-from bbconf.exceptions import QdrantInstanceNotInitializedError  # noqa: E402
+from bbconf.exceptions import (  # noqa: E402
+    EmbeddingInputError,
+    QdrantInstanceNotInitializedError,
+)
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from qdrant_client.http.exceptions import ResponseHandlingException  # noqa: E402
@@ -79,3 +82,37 @@ def test_qdrant_unreachable_text_search_is_503(main_app):
     res = TestClient(main_app).get("/v1/bed/search/text?query=liver&test_request=true")
     assert res.status_code == 503, res.text
     assert "secret" not in res.text
+
+
+REASON = (
+    "region 1 (chr1:0-248956422) overlaps 70000 universe regions; the limit is 65536"
+)
+
+
+@pytest.mark.parametrize(
+    "route, status, expected",
+    [
+        ("/v1/bed/embed", 422, 422),
+        ("/v1/bed/umap?cloud=true", 400, 422),
+        ("/v1/bed/search/bed", 413, 413),
+    ],
+)
+def test_refused_upload_returns_the_reason_not_503(main_app, route, status, expected):
+    """A file the embedding server refuses will never work: 422 or 413 with its reason."""
+    err = EmbeddingInputError(REASON, status=status)
+    bed = MagicMock()
+    bed._embed_file.side_effect = err
+    bed.bed_to_bed_search.side_effect = err
+    b2b = MagicMock()
+    b2b.query_search.side_effect = err
+    config = SimpleNamespace(
+        qdrant_file_backend=object(), r2v_encoder=object(), b2b_search_interface=b2b
+    )
+    main_app.dependency_overrides[get_bbagent] = lambda: SimpleNamespace(
+        bed=bed, config=config
+    )
+    res = TestClient(main_app).post(
+        route, files={"file": ("a.bed", b"chr1\t100\t5000\n", "text/plain")}
+    )
+    assert res.status_code == expected, res.text
+    assert res.json() == {"detail": REASON}

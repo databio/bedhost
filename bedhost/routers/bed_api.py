@@ -433,7 +433,9 @@ def umap_bed_file(
 
     With `umap-approx` (the default), the position is approximate: the file is
     placed among its most similar BED files on the map shown at bedbase.org.
-    Returns 422 if too few similar files are on the map. With `umap`, the server
+    Returns 422 if too few similar files are on the map, or if the embedding server
+    refuses the file (413 when the server says it is too large), with the reason in
+    `detail`. With `umap`, the server
     projects the file with its own UMAP model, and returns 501 if it has none.
     """
     if method == "umap":
@@ -469,7 +471,7 @@ def umap_bed_file(
         _LOGGER.warning(f"Could not place file on the UMAP: {e}")
         raise HTTPException(
             status_code=422,
-            detail="Could not place this file on the UMAP: too few similar files are on it.",
+            detail="Too few similar files are on the map.",
         )
     x, y = placement.point.tolist()
     if not cloud:

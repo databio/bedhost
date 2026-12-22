@@ -36,8 +36,7 @@ export const useBedUmap = () => {
 export const umapErrorMessage = (error: unknown) => {
   const lead = 'Could not place your file on the map';
   if (!axios.isAxiosError(error)) return `${lead}.`;
-  if (error.response?.status === 422) return `${lead}: too few similar files are on it.`;
   if (error.response?.status === 503) return `${lead}: the service is unavailable. Please try again later.`;
   const detail = error.response?.data?.detail;
-  return typeof detail === 'string' ? `${lead}: ${detail}` : `${lead}.`;
+  return typeof detail === 'string' ? `${lead}: ${detail.replace(/\.?$/, '.')}` : `${lead}.`;
 };

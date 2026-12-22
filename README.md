@@ -44,7 +44,7 @@ environment variables, which production reads from AWS SSM:
 
 For local runs, `source environment/production.env` sets all four from the lab's `pass` store.
 
-If a server is down, bedhost still starts and the routes that need it return 503. A server that serves a different model than `path` names stops startup. After fixing a wrong URL or a rejected key, restart bedhost.
+If a server is down, bedhost still starts and the routes that need it return 503. If a server refuses an uploaded file (for example, one with a region too wide for the model), the route returns 422, or 413 when the server says the file is too large, with the server's reason. A server that serves a different model than `path` names stops startup. After fixing a wrong URL or a rejected key, restart bedhost.
 
 UI development:
 ```terminal
