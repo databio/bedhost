@@ -266,6 +266,14 @@ class TestBedSearchEndpoints:
         res = api_root.get("/v1/bed/search/exact?query=test")
         assert res.status_code == 200
 
+    def test_neighbours_returns_200(self, api_root, example_bed_id):
+        """Neighbours endpoint should return 200 (or 503 when ML is disabled)."""
+        if not example_bed_id:
+            pytest.skip("No example BED ID available")
+        res = api_root.get(f"/v1/bed/{example_bed_id}/neighbours")
+        # 503 when BEDHOST_INIT_ML=false; 200 against a fully-initialized server.
+        assert res.status_code in [200, 503]
+
 
 @pytest.mark.require_service
 class TestBedsetListEndpoints:

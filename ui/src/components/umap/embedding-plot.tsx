@@ -3,11 +3,14 @@ import { useEffect, useState, useRef, useMemo, forwardRef, useImperativeHandle }
 import toast from 'react-hot-toast';
 import * as vg from '@uwdata/vgplot';
 
-import { categoryPalette } from '../../utils';
 import { AtlasTooltip } from './atlas-tooltip';
+import { legendQuery, sqlValue, sqlValues } from './map-sql';
+import { UploadCloudOverlay, cloudViewport } from './upload-cloud';
+import type { Cloud } from './upload-cloud';
+import { keepUpload, useUploadSelection, withUpload } from './upload-selection';
 import { useMosaicCoordinator } from '../../contexts/mosaic-coordinator-context';
 
-import { isPointInPolygon } from '../../utils';
+import { categoryColorsFor, isPointInPolygon, UPLOAD_CATEGORY } from '../../utils';
 
 type Props = {
   bedIds?: string[];
@@ -19,6 +22,8 @@ type Props = {
   tooltipInitial?: boolean; // show tooltip for initial selected point
   customCoordinates?: number[] | null;
   customFilename?: string;
+  uploadCloud?: Cloud | null; // drawn around the uploaded file's point
+  categoryColors?: string[]; // by category; pages with no legend get the plain list
   simpleTooltip?: boolean;
   colorGrouping?: string;
   onLegendItemsChange?: (items: any[]) => void;
@@ -41,6 +46,8 @@ export type EmbeddingPlotRef = {
   clearRangeSelection: () => void;
 }
 
+const plainCategoryColors = categoryColorsFor([]);
+
 export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) => {
   const {
     bedIds,
@@ -52,6 +59,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     tooltipInitial,
     customCoordinates,
     customFilename,
+    uploadCloud,
     simpleTooltip,
     colorGrouping = 'cell_line_category',
     onLegendItemsChange,
@@ -63,6 +71,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     onEmbeddingHeightChange,
     highlightPoints,
     persistentFilter,
+    categoryColors = plainCategoryColors,
   } = props;
   const { coordinator, initializeData, addCustomPoint, deleteCustomPoint, webglStatus } = useMosaicCoordinator();
 
@@ -76,24 +85,31 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
   const [viewportState, setViewportState] = useState<any>(null);
   const [initialPoint, setInitialPoint] = useState<any>(null);
   const [dataVersion, setDataVersion] = useState(0);
-  const [pendingSelection, setPendingSelection] = useState<any[] | null>(null);
   const [selectionVersion, setSelectionVersion] = useState(0);
   const [rangeSelectionValue, setRangeSelectionValue] = useState<any>(undefined);
 
   const filter = useMemo(() => vg.Selection.intersect(), []);
   const legendFilterSource = useMemo(() => ({}), []);
+  const uploadPoint = useMemo(
+    () => (customCoordinates && customCoordinates.length >= 2 ? { x: customCoordinates[0], y: customCoordinates[1] } : null),
+    [customCoordinates],
+  );
+  const cloudOverlay = useMemo(
+    () => (uploadPoint ? { class: UploadCloudOverlay, props: { cloud: uploadCloud ?? null, point: uploadPoint } } : null),
+    [uploadCloud, uploadPoint],
+  );
 
   const visualSelection = useMemo(() => {
-    if (!highlightPoints || highlightPoints.length === 0) return selectedPoints || [];
-    if (!selectedPoints || selectedPoints.length === 0) return [...highlightPoints];
-    const seen = new Set((selectedPoints || []).map((p: any) => p.identifier));
     const merged = [...(selectedPoints || [])];
-    for (const point of highlightPoints) {
+    const seen = new Set(merged.map((p: any) => p.identifier));
+    for (const point of highlightPoints || []) {
       if (!seen.has(point.identifier)) {
         merged.push(point);
       }
     }
-    return merged;
+    // The upload is marked by the overlay, never selected on the map: embedding-atlas
+    // pins the tooltip to a lone selected point and then ignores hovering elsewhere.
+    return merged.filter((p) => p.identifier !== 'custom_point');
   }, [selectedPoints, highlightPoints, selectionVersion]);
 
   const centerOnPoint = (point: any, scale: number = 1, tooltip: boolean = true) => {
@@ -103,12 +119,18 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
         setTooltipPoint(point);
       }, 300);
     }
-    setViewportState({
-      x: point.x,
-      y: point.y,
-      scale: scale,
-    });
+    // For the upload, show its whole cloud, zoomed in no further than `scale`.
+    setViewportState(
+      point.identifier === 'custom_point' && uploadCloud
+        ? cloudViewport(uploadCloud, point, containerWidth, height || embeddingHeight || 500, scale)
+        : { x: point.x, y: point.y, scale: scale },
+    );
   };
+
+  const uploadSelection = useUploadSelection((upload) => {
+    onSelectedPointsChange?.(withUpload(selectedPoints || [], upload));
+    if (upload) centerOnPoint(upload, 0.3);
+  });
 
   const centerOnBedId = async (bedId: string, scale: number = 1, reselect: boolean = false) => {
     if (!isReady) return;
@@ -122,7 +144,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
         id as identifier,
         {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
        FROM data
-       WHERE id = '${bedId}'`,
+       WHERE id = ${sqlValue(bedId)}`,
       { type: 'json' },
     );
 
@@ -139,7 +161,6 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
       if (customCoordinates && customCoordinates.length >= 2) {
         await addCustomPoint(customCoordinates[0], customCoordinates[1], customFilename);
 
-        coordinator.clear();
         const updatedLegend = await fetchLegendItems(coordinator);
         onLegendItemsChange?.(updatedLegend);
 
@@ -157,9 +178,8 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
         );
 
         if (customPoint && customPoint.length > 0) {
-          const newSelection = selectedPoints?.filter((p: any) => p.identifier !== 'custom_point') || [];
-          newSelection.push(customPoint[0]);
-          setPendingSelection(newSelection);
+          // Remount to show the new point; the selection gets it at the map's reset
+          uploadSelection.expect(customPoint[0]);
           setDataVersion((v) => v + 1);
         }
       }
@@ -172,12 +192,12 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
   const handleFileRemove = async () => {
     try {
       await deleteCustomPoint();
-      coordinator.clear();
       const updatedLegend = await fetchLegendItems(coordinator);
       onLegendItemsChange?.(updatedLegend);
+      // The upload's legend row goes with it, so drop a filter on that row.
+      if (filterSelection?.category === UPLOAD_CATEGORY) clearLegendFilter();
 
-      const newSelection = selectedPoints?.filter((p: any) => p.identifier !== 'custom_point');
-      setPendingSelection(newSelection || []);
+      uploadSelection.expect(null);
       setDataVersion((v) => v + 1);
     } catch (error) {
       console.error('Error removing file');
@@ -185,22 +205,13 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
   };
 
   const fetchLegendItems = async (coordinator: any) => {
-    const persistentClause = persistentFilter
-      ? ` WHERE ${persistentFilter.column} = '${persistentFilter.category}'`
-      : '';
-    const query = `SELECT DISTINCT
-        ${colorGrouping.replace('_category', '')} as name,
-        ${colorGrouping} as category
-        FROM data${persistentClause}
-        ORDER BY ${colorGrouping}`;
-
-    const result = (await coordinator.query(query, { type: 'json' })) as any[];
-    return result;
+    const where = persistentFilter ? `${persistentFilter.column} = ${sqlValue(persistentFilter.category)}` : undefined;
+    return (await coordinator.query(legendQuery(colorGrouping, where), { type: 'json' })) as any[];
   };
 
   const queryByCategory = async (category: string) => {
     const persistentClause = persistentFilter
-      ? ` AND ${persistentFilter.column} = '${persistentFilter.category}'`
+      ? ` AND ${persistentFilter.column} = ${sqlValue(persistentFilter.category)}`
       : '';
     const result: any = await coordinator.query(
       `SELECT
@@ -212,10 +223,28 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
         id as identifier,
         {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
        FROM data
-       WHERE ${colorGrouping} = '${category}'${persistentClause}`,
+       WHERE ${colorGrouping} = ${sqlValue(category)}${persistentClause}`,
       { type: 'json' },
     );
     return result || [];
+  };
+
+  // Drop the legend filter, keeping the persistent filter if there is one.
+  const clearLegendFilter = () => {
+    onFilterSelectionChange?.(null);
+    if (persistentFilter) {
+      filter.update({
+        source: legendFilterSource,
+        value: persistentFilter.category,
+        predicate: vg.eq(persistentFilter.column, persistentFilter.category),
+      });
+    } else {
+      filter.update({
+        source: legendFilterSource,
+        value: null,
+        predicate: null,
+      });
+    }
   };
 
   const handleLegendClick = (item: any) => {
@@ -227,21 +256,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     setRangeSelectionValue(null);
     onSelectedPointsChange?.([]);
     if (filterSelection?.category === item.category) {
-      // Toggle off legend filter, but keep persistent filter
-      onFilterSelectionChange?.(null);
-      if (persistentFilter) {
-        filter.update({
-          source: legendFilterSource,
-          value: persistentFilter.category,
-          predicate: vg.eq(persistentFilter.column, persistentFilter.category),
-        });
-      } else {
-        filter.update({
-          source: legendFilterSource,
-          value: null,
-          predicate: null,
-        });
-      }
+      clearLegendFilter();
     } else {
       // Apply legend filter (combined with persistent if active)
       onFilterSelectionChange?.(item);
@@ -264,21 +279,18 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
   };
 
   const handlePointSelection = (dataPoints: any[] | null) => {
+    if (uploadSelection.applyAtReset(dataPoints)) return;
     if (skipNextSelectionRef.current) {
       return;
     }
     if (!dataPoints || (dataPoints.length === 0 && stickyInitial)) {
       setTimeout(() => {
-        if (baselinePointsRef.current.length > 0) {
-          onSelectedPointsChange?.([...baselinePointsRef.current])
-        } else {
-          onSelectedPointsChange?.([])
-        }
+        onSelectedPointsChange?.(keepUpload([...baselinePointsRef.current], selectedPoints || []));
       }, 0);
       return;
     }
     const validPoints = dataPoints.filter(point => point != null);
-    onSelectedPointsChange?.(validPoints)
+    onSelectedPointsChange?.(keepUpload(validPoints, selectedPoints || []))
   };
 
   const handleRangeSelection = async (coordinator: any, value: any) => {
@@ -290,10 +302,10 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     // filter clause prevents selecting points that are not within a selected legend/persistent category
     let filterClause = '';
     if (persistentFilter) {
-      filterClause += ` AND ${persistentFilter.column} = '${persistentFilter.category}'`;
+      filterClause += ` AND ${persistentFilter.column} = ${sqlValue(persistentFilter.category)}`;
     }
     if (filterSelection) {
-      filterClause += ` AND ${colorGrouping} = '${filterSelection.category}'`;
+      filterClause += ` AND ${colorGrouping} = ${sqlValue(filterSelection.category)}`;
     }
 
     // Check if rectangle selection (bounding box)
@@ -329,12 +341,11 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
       );
 
       // Filter to points inside polygon
-      const filteredIds = candidates
+      const filteredIds: string[] = candidates
         .filter((point: any) => isPointInPolygon(point, value))
-        .map((p: any) => `'${p.identifier}'`)
-        .join(',');
+        .map((p: any) => p.identifier);
 
-      if (filteredIds) {
+      if (filteredIds.length > 0) {
         result = (await coordinator.query(
           `SELECT
             x, y,
@@ -344,7 +355,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
             FROM data
-            WHERE id IN (${filteredIds})${filterClause}`,
+            WHERE id IN (${sqlValues(filteredIds)})${filterClause}`,
           { type: 'json' },
         )) as any[];
       } else {
@@ -361,24 +372,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
   };
 
   useEffect(() => {
-    // apply pending selection after dataVersion change
-    if (pendingSelection !== null) {
-      setTimeout(() => {
-        onSelectedPointsChange?.(pendingSelection);
-        // If there's an uploaded file, center on it and set tooltip
-        if (customFilename) {
-          const uploadedPoint = pendingSelection.find((point: any) => point.identifier === 'custom_point');
-          if (uploadedPoint) {
-            centerOnPoint(uploadedPoint, 0.3);
-          }
-        }
-        setPendingSelection(null);
-      }, 100);
-    }
-  }, [dataVersion, pendingSelection]);
-
-  useEffect(() => {
-    if (isReady && customCoordinates && !pendingSelection) {
+    if (isReady && customCoordinates) {
       handleFileUpload();
     }
   }, [customCoordinates, isReady]);
@@ -414,8 +408,12 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     // initialize data
     initializeData().then(async () => {
       if (!!customCoordinates) {
-        await addCustomPoint(customCoordinates[0], customCoordinates[1], customFilename);
-        coordinator.clear();
+        // A failed insert must not keep the map on "Loading...".
+        try {
+          await addCustomPoint(customCoordinates[0], customCoordinates[1], customFilename);
+        } catch (error) {
+          console.error('Error adding the uploaded file to the map:', error);
+        }
       }
       setIsReady(true);
     });
@@ -435,7 +433,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
            FROM data
-           WHERE id IN ('${idsToQuery.join("','")}')`,
+           WHERE id IN (${sqlValues(idsToQuery)})`,
           { type: 'json' },
         );
         if (!currentBed || currentBed.length === 0) return;
@@ -482,7 +480,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
     handleLegendClick,
     queryByCategory,
     clearRangeSelection: () => setRangeSelectionValue(null),
-  }), [filterSelection, colorGrouping, selectedPoints, initialPoint, persistentFilter]);
+  }), [filterSelection, colorGrouping, selectedPoints, initialPoint, persistentFilter, uploadCloud]);
 
   return (
     <>
@@ -507,7 +505,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
                 identifier='id'
                 text='name'
                 category={colorGrouping}
-                categoryColors={categoryPalette}
+                categoryColors={categoryColors}
                 additionalFields={{ Description: 'description', Assay: 'assay', 'Cell Line': 'cell_line', 'Cell Type': 'cell_type' }}
                 height={height || embeddingHeight}
                 width={containerWidth}
@@ -525,6 +523,7 @@ export const EmbeddingPlot = forwardRef<EmbeddingPlotRef, Props>((props, ref) =>
                     simpleTooltip: simpleTooltip
                   },
                 }}
+                customOverlay={cloudOverlay}
                 selection={visualSelection}
                 onSelection={handlePointSelection}
                 rangeSelectionValue={rangeSelectionValue}

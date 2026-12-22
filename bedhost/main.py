@@ -12,11 +12,12 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from bbconf.exceptions import (
     BEDFileNotFoundError,
     BedSetNotFoundError,
+    EmbeddingInputError,
     EmbeddingServerError,
     MissingObjectError,
     MissingThumbnailError,
+    QdrantInstanceNotInitializedError,
 )
-from bedboss.refgenome_validator.main import ReferenceValidator
 from cachetools import TTLCache
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +26,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from . import _LOGGER
 from ._version import __version__ as bedhost_version
@@ -94,7 +96,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     Startup:
       - Read BEDBASE_CONFIG from env (raise EnvironmentError if missing).
-      - Build the BedBaseAgent, UsageModel, and ReferenceValidator.
+      - Build the BedBaseAgent and UsageModel.
       - Stash them on app.state for dependency injection.
       - Start the BackgroundScheduler that periodically flushes usage data.
 
@@ -114,17 +116,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.detailed_stats: TTLCache = TTLCache(maxsize=2, ttl=14 * 24 * 60 * 60)
 
-    # Respect BEDHOST_INIT_ML for CI/smoke deployments that don't need the
-    # reference genome validator loaded. Default is to initialize it.
+    # The reference genome validator is built on first use (see
+    # get_ref_validator). BEDHOST_INIT_ML=false turns it off, for CI/smoke
+    # deployments.
     init_ml_env = os.environ.get("BEDHOST_INIT_ML", "true").lower()
-    if init_ml_env in ("0", "false", "no"):
-        _LOGGER.info(
-            "BEDHOST_INIT_ML=false; skipping ReferenceValidator initialization."
-        )
-        app.state.ref_validator = None
-    else:
-        _LOGGER.info("Initializing reference genome validator...")
-        app.state.ref_validator = ReferenceValidator()
+    app.state.ref_validator = None
+    app.state.ref_validator_enabled = init_ml_env not in ("0", "false", "no")
+    if not app.state.ref_validator_enabled:
+        _LOGGER.info("BEDHOST_INIT_ML=false; reference genome validator is off.")
 
     # Read-only guard: when BEDHOST_DISABLE_USAGE_SCHEDULER is truthy, do NOT
     # start the hourly usage-flush job (which writes to the DB). Default (unset)
@@ -292,6 +291,28 @@ async def exc_handler_EmbeddingServerError(req: Request, exc: EmbeddingServerErr
     _LOGGER.error(f"Embedding server error on {req.url.path}: {exc}")
     return JSONResponse(
         status_code=503, content={"detail": "Embedding service unavailable"}
+    )
+
+
+@app.exception_handler(EmbeddingInputError)
+async def exc_handler_EmbeddingInputError(req: Request, exc: EmbeddingInputError):
+    """The embedding server refused the uploaded input: the caller's problem, not an outage."""
+    _LOGGER.warning(
+        f"Embedding server refused the input on {req.url.path}: {exc.status} {exc.reason}"
+    )
+    return JSONResponse(
+        status_code=413 if exc.status == 413 else 422,
+        content={"detail": exc.reason},
+    )
+
+
+@app.exception_handler(QdrantInstanceNotInitializedError)
+@app.exception_handler(ResponseHandlingException)
+async def exc_handler_vector_search_unavailable(req: Request, exc: Exception):
+    """Qdrant is off, or can not be reached. The detail goes to the log only."""
+    _LOGGER.error(f"Vector search unavailable on {req.url.path}: {exc}")
+    return JSONResponse(
+        status_code=503, content={"detail": "Vector search unavailable"}
     )
 
 

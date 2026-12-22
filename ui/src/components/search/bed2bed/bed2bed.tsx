@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef, RefObject, useMemo } from 'react';
 import { SearchingJumper } from '../searching-jumper';
-// import { useBed2BedSearch } from '../../../queries/useBed2BedSearch';
 import { useBed2BedSearchPaginate } from '../../../queries/useBed2BedSearchPaginate.ts';
 // import { Bed2BedSearchResultsTable } from './b2b-search-results-table';
 import { Bed2BedSearchResultsCards } from './b2b-search-results-cards.tsx';

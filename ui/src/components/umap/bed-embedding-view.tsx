@@ -2,13 +2,17 @@ import { EmbeddingViewMosaic } from 'embedding-atlas/react';
 import { useEffect, useState, useRef, useMemo } from 'react';
 import * as vg from '@uwdata/vgplot';
 
-import { isPointInPolygon, categoryPalette, MAX_CATEGORIES } from '../../utils';
+import { isPointInPolygon, categoryColorsFor, UPLOAD_CATEGORY } from '../../utils';
 import { useBedCart } from '../../contexts/bedcart-context';
 import { components } from '../../../bedbase-types';
 import { AtlasTooltip } from './atlas-tooltip';
 import { useMosaicCoordinator } from '../../contexts/mosaic-coordinator-context';
-import { useBedUmap } from '../../queries/useBedUmap';
+import { useBedUmap, umapErrorMessage } from '../../queries/useBedUmap';
+import { UploadCloudOverlay, cloudFor, cloudViewport } from './upload-cloud';
+import type { Cloud } from './upload-cloud';
 import { EmbeddingStats } from './embedding-stats';
+import { legendQuery, sqlValue, sqlValues } from './map-sql';
+import { keepUpload, useUploadSelection, withUpload } from './upload-selection';
 
 type SearchResponse = components['schemas']['BedListSearchResult'];
 
@@ -23,7 +27,7 @@ export const BEDEmbeddingView = (props: Props) => {
   const { bedId, neighbors, showNeighbors, enableUpload } = props;
   const { coordinator, initializeData, addCustomPoint, deleteCustomPoint, webglStatus } = useMosaicCoordinator();
   const { addMultipleBedsToCart } = useBedCart();
-  const { mutateAsync: getUmapCoordinates } = useBedUmap();
+  const { mutateAsync: getUmapPlacement } = useBedUmap();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -41,50 +45,80 @@ export const BEDEmbeddingView = (props: Props) => {
   const [tooltipPoint, setTooltipPoint] = useState<any>(null);
   const [uploadedFilename, setUploadedFilename] = useState('');
   const [dataVersion, setDataVersion] = useState(0);
-  const [pendingSelection, setPendingSelection] = useState<any[] | null>(null);
   const [uploadButtonText, setUploadButtonText] = useState('Upload BED');
+  const [uploadCloud, setUploadCloud] = useState<Cloud | null>(null);
+  const [uploadPoint, setUploadPoint] = useState<{ x: number; y: number } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [pinnedCategories, setPinnedCategories] = useState<Set<any>>(new Set());
   const [pinGrouping, setPinGrouping] = useState<string>(colorGrouping);
 
-  const categoryColors = useMemo(() => {
-    const colors = [...categoryPalette, '#cccccc'];
-    if (legendItems) {
-      legendItems.forEach((item: any) => {
-        if (item.name === 'UNKNOWN' && item.category < MAX_CATEGORIES) {
-          colors[item.category] = '#cccccc';
-        }
-      });
-    }
-    return colors;
-  }, [legendItems]);
+  const categoryColors = useMemo(() => categoryColorsFor(legendItems), [legendItems]);
 
   const filter = useMemo(() => vg.Selection.intersect(), []);
   const legendFilterSource = useMemo(() => ({}), []);
   const neighborIDs = useMemo(() => neighbors?.results?.map((result) => result.id), [neighbors]);
+  const cloudOverlay = useMemo(
+    () => (uploadPoint ? { class: UploadCloudOverlay, props: { cloud: uploadCloud, point: uploadPoint } } : null),
+    [uploadCloud, uploadPoint],
+  );
+  // The upload is marked by the overlay, never selected on the map: embedding-atlas
+  // pins the tooltip to a lone selected point and then ignores hovering elsewhere.
+  const mapSelection = useMemo(
+    () => selectedPoints.filter((p: any) => p.identifier !== 'custom_point'),
+    [selectedPoints],
+  );
 
   const centerOnPoint = (point: any, scale: number = 1) => {
-    setTooltipPoint(point);
-    setViewportState({
-      x: point.x,
-      y: point.y,
-      scale: scale,
-    });
+    // A fresh object, so the map shows it again after hovering replaced it.
+    setTooltipPoint({ ...point });
+    // For the upload, show its whole cloud, zoomed in no further than `scale`.
+    setViewportState(
+      point.identifier === 'custom_point' && uploadCloud
+        ? cloudViewport(uploadCloud, point, containerWidth, embeddingHeight, scale)
+        : { x: point.x, y: point.y, scale: scale },
+    );
   };
+
+  const uploadSelection = useUploadSelection((upload) => {
+    setSelectedPoints((points) => withUpload(points, upload));
+    if (upload) centerOnPoint(upload, 0.3);
+  });
 
   const handleFileRemove = async () => {
     try {
       await deleteCustomPoint();
       setUploadedFilename('');
+      setUploadCloud(null);
+      setUploadPoint(null);
+      setUploadError(null);
 
-      coordinator.clear();
+      // The upload's legend row goes with it, so drop a filter or pin on that row.
+      if (filterSelection?.category === UPLOAD_CATEGORY) {
+        setFilterSelection(null);
+        filter.update({ source: legendFilterSource, value: null, predicate: null });
+      }
+      if (pinnedCategories.has(UPLOAD_CATEGORY)) {
+        const rest = Array.from(pinnedCategories).filter((c) => c !== UPLOAD_CATEGORY);
+        setPinnedCategories(new Set(rest));
+        // The pins set the filter, unless another legend row still does.
+        if (!filterSelection || filterSelection.category === UPLOAD_CATEGORY) {
+          filter.update(
+            rest.length === 0
+              ? { source: legendFilterSource, value: null, predicate: null }
+              : {
+                  source: legendFilterSource,
+                  value: rest,
+                  predicate: vg.or(...rest.map((c) => vg.eq(pinGrouping, c))),
+                },
+          );
+        }
+      }
+
       const updatedLegend = await fetchLegendItems(coordinator);
       setLegendItems(updatedLegend);
 
-      // Prepare selection without custom point
-      const newSelection = selectedPoints.filter((p: any) => p.identifier !== 'custom_point');
-      setPendingSelection(newSelection);
-
-      // Force remount to remove point from map
+      // Force remount to remove point from map; the selection drops it at the map's reset
+      uploadSelection.expect(null);
       setDataVersion((v) => v + 1);
     } catch (error) {
       console.error('Error deleting file');
@@ -96,48 +130,38 @@ export const BEDEmbeddingView = (props: Props) => {
     if (!file) return;
 
     setUploadButtonText('Uploading...');
+    setUploadError(null);
 
     try {
-      const coordinates = await getUmapCoordinates(file);
+      const placement = await getUmapPlacement(file);
+      await addCustomPoint(placement.x, placement.y, file.name);
+      setUploadCloud(cloudFor(placement));
+      setUploadPoint({ x: placement.x, y: placement.y });
+      setUploadedFilename(file.name);
 
-      if (coordinates.length >= 2) {
-        await addCustomPoint(coordinates[0], coordinates[1]);
-        setUploadedFilename(file.name);
+      const updatedLegend = await fetchLegendItems(coordinator);
+      setLegendItems(updatedLegend);
 
-        // Clear coordinator cache and refresh legend
-        coordinator.clear();
-        const updatedLegend = await fetchLegendItems(coordinator);
-        setLegendItems(updatedLegend);
+      // Query the uploaded point
+      const customPoint: any = await coordinator.query(
+        `SELECT
+          x, y,
+          ${colorGrouping} as category,
+          name as text,
+          id as identifier,
+          {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
+          FROM data
+          WHERE id = 'custom_point'`,
+        { type: 'json' },
+      );
 
-        // await new Promise(resolve => setTimeout(resolve, 150));
-
-        // Query the uploaded point
-        const customPoint: any = await coordinator.query(
-          `SELECT
-            x, y,
-            ${colorGrouping} as category,
-            name as text,
-            id as identifier,
-            {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
-            FROM data
-            WHERE id = 'custom_point'`,
-          { type: 'json' },
-        );
-
-        if (customPoint && customPoint.length > 0) {
-          // console.log('Custom point queried:', customPoint[0]);
-
-          // Prepare selection to apply after remount
-          const newSelection = selectedPoints.filter((p: any) => p.identifier !== 'custom_point');
-          newSelection.push(customPoint[0]);
-          setPendingSelection(newSelection);
-
-          // Force remount to show new point
-          setDataVersion((v) => v + 1);
-        }
+      if (customPoint && customPoint.length > 0) {
+        // Force remount to show new point; the selection gets it at the map's reset
+        uploadSelection.expect(customPoint[0]);
+        setDataVersion((v) => v + 1);
       }
     } catch (error) {
-      console.error('Error getting UMAP coordinates:', error);
+      setUploadError(umapErrorMessage(error));
     } finally {
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
@@ -226,6 +250,7 @@ export const BEDEmbeddingView = (props: Props) => {
   };
 
   const handlePointSelection = (dataPoints: any[] | null) => {
+    if (uploadSelection.applyAtReset(dataPoints)) return;
     // console.log('Selection changed via onSelection callback:', dataPoints);
     const points = dataPoints || [];
     const hasInitialPoint = points.some((p) => p.identifier === initialPoint?.identifier);
@@ -245,18 +270,18 @@ export const BEDEmbeddingView = (props: Props) => {
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
            FROM data
-           WHERE id IN (${missingNeighborIds.map((id) => `'${id}'`).join(',')})`,
+           WHERE id IN (${sqlValues(missingNeighborIds)})`,
             { type: 'json' },
           )
           .then((neighborPoints: any) => {
-            setSelectedPoints([...finalPoints, ...neighborPoints]);
+            setSelectedPoints((before) => keepUpload([...finalPoints, ...neighborPoints], before));
           });
         return;
       }
     }
 
     // setTooltipPoint(finalPoints.slice(-1)[0])
-    setSelectedPoints(finalPoints);
+    setSelectedPoints((before) => keepUpload(finalPoints, before));
   };
 
   // Range selection (for rectangle/lasso)
@@ -272,9 +297,9 @@ export const BEDEmbeddingView = (props: Props) => {
     // filter clause prevents selecting points that are not within a selected legend category or pinned categories
     let filterClause = '';
     if (filterSelection) {
-      filterClause = ` AND ${colorGrouping} = '${filterSelection.category}'`;
+      filterClause = ` AND ${colorGrouping} = ${sqlValue(filterSelection.category)}`;
     } else if (pinnedCategories.size > 0) {
-      const pinList = Array.from(pinnedCategories).map((c) => `'${c}'`).join(',');
+      const pinList = sqlValues(Array.from(pinnedCategories));
       filterClause = ` AND ${pinGrouping} IN (${pinList})`;
     }
 
@@ -310,12 +335,11 @@ export const BEDEmbeddingView = (props: Props) => {
       );
 
       // Filter to points inside polygon
-      const filteredIds = candidates
+      const filteredIds: string[] = candidates
         .filter((point: any) => isPointInPolygon(point, value))
-        .map((p: any) => `'${p.identifier}'`)
-        .join(',');
+        .map((p: any) => p.identifier);
 
-      if (filteredIds) {
+      if (filteredIds.length > 0) {
         result = (await coordinator.query(
           `SELECT
             x, y,
@@ -324,7 +348,7 @@ export const BEDEmbeddingView = (props: Props) => {
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
            FROM data
-           WHERE id IN (${filteredIds})${filterClause}`,
+           WHERE id IN (${sqlValues(filteredIds)})${filterClause}`,
           { type: 'json' },
         )) as any[];
       } else {
@@ -351,7 +375,7 @@ export const BEDEmbeddingView = (props: Props) => {
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
            FROM data
-           WHERE id IN (${missingNeighborIds.map((id) => `'${id}'`).join(',')})`,
+           WHERE id IN (${sqlValues(missingNeighborIds)})`,
           { type: 'json' },
         )) as any[];
         finalPoints = [...finalPoints, ...neighborPoints];
@@ -362,18 +386,7 @@ export const BEDEmbeddingView = (props: Props) => {
   };
 
   const fetchLegendItems = async (coordinator: any) => {
-    const fieldName = colorGrouping.replace('_category', '');
-    const query = `
-      SELECT
-        CASE WHEN ${colorGrouping} < ${MAX_CATEGORIES} THEN ${fieldName} ELSE 'Other' END as name,
-        CASE WHEN ${colorGrouping} < ${MAX_CATEGORIES} THEN ${colorGrouping} ELSE ${MAX_CATEGORIES} END as category,
-        COUNT(*) as count
-      FROM data
-      GROUP BY 1, 2
-      ORDER BY count DESC`;
-
-    const result = (await coordinator.query(query, { type: 'json' })) as any[];
-    return result;
+    return (await coordinator.query(legendQuery(colorGrouping), { type: 'json' })) as any[];
   };
 
   useEffect(() => {
@@ -422,23 +435,6 @@ export const BEDEmbeddingView = (props: Props) => {
   }, [isReady, colorGrouping]);
 
   useEffect(() => {
-    // apply pending selection after dataVersion change
-    if (pendingSelection !== null) {
-      setTimeout(() => {
-        setSelectedPoints(pendingSelection);
-        // If there's an uploaded file, center on it and set tooltip
-        if (uploadedFilename) {
-          const uploadedPoint = pendingSelection.find((point: any) => point.identifier === 'custom_point');
-          if (uploadedPoint) {
-            centerOnPoint(uploadedPoint, 0.3);
-          }
-        }
-        setPendingSelection(null);
-      }, 200);
-    }
-  }, [dataVersion, pendingSelection]);
-
-  useEffect(() => {
     // fetch initial bed id and neighbors
     if (isReady && !!bedId) {
       setTimeout(async () => {
@@ -450,7 +446,7 @@ export const BEDEmbeddingView = (props: Props) => {
             id as identifier,
             {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
            FROM data
-           WHERE id = '${bedId}'`,
+           WHERE id = ${sqlValue(bedId)}`,
           { type: 'json' },
         );
         if (!currentBed || currentBed.length === 0) return;
@@ -466,7 +462,7 @@ export const BEDEmbeddingView = (props: Props) => {
               id as identifier,
               {'Description': description, 'Assay': assay, 'Cell Line': cell_line, 'Cell Type': cell_type} as fields
              FROM data
-             WHERE id IN (${neighborIDs.map((id) => `'${id}'`).join(',')})`,
+             WHERE id IN (${sqlValues(neighborIDs)})`,
             { type: 'json' },
           );
           setSelectedPoints([currentBed[0], ...neighborPoints]);
@@ -517,6 +513,7 @@ export const BEDEmbeddingView = (props: Props) => {
                     />
                   </span>
                 )}
+                {!!uploadError && <span className='text-danger fw-normal ms-2'>{uploadError}</span>}
                 <button
                   className='btn btn-primary btn-xs ms-1'
                   onClick={() => {
@@ -540,7 +537,9 @@ export const BEDEmbeddingView = (props: Props) => {
                     }, 500);
                   }}
                 >
-                  {addedToCart ? 'Adding...' : `Add ${selectedPoints.length} to Cart`}
+                  {addedToCart
+                    ? 'Adding...'
+                    : `Add ${selectedPoints.filter((p) => p.identifier !== 'custom_point').length} to Cart`}
                 </button>
               </div>
               <div className='w-100' ref={containerRef}>
@@ -579,9 +578,10 @@ export const BEDEmbeddingView = (props: Props) => {
                         showLink: true,
                       },
                     }}
-                    selection={selectedPoints}
+                    selection={mapSelection}
                     onSelection={handlePointSelection}
                     onRangeSelection={(e) => handleRangeSelection(coordinator, e)}
+                    customOverlay={cloudOverlay}
                   />
                 )}
               </div>
@@ -699,6 +699,7 @@ export const BEDEmbeddingView = (props: Props) => {
                         className='btn btn-outline-danger btn-xs'
                         onClick={() => {
                           setPinnedCategories(new Set());
+                          setFilterSelection(null);
                           filter.update({ source: legendFilterSource, value: null, predicate: null });
                         }}
                       >
@@ -722,7 +723,7 @@ export const BEDEmbeddingView = (props: Props) => {
                         >
                           <td className='d-flex justify-content-between align-items-center' style={{ height: '30px' }}>
                             <span className='text-truncate' style={{ maxWidth: '200px' }} title={item.name}>
-                              <i className='bi bi-square-fill me-3' style={{ color: item.name === 'UNKNOWN' ? '#cccccc' : categoryColors[item.category] }} />
+                              <i className='bi bi-square-fill me-3' style={{ color: categoryColors[item.category] }} />
                               {item.name}
                               {item.count != null && (
                                 <span className='text-muted ms-1'>({Number(item.count).toLocaleString()})</span>

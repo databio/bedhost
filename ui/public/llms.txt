@@ -9,6 +9,6 @@
 
 ## Docs
 
-- [Connect an AI assistant](https://docs.bedbase.org/bedhost/mcp/): setting up the MCP server
+- [Use BEDbase with AI agents](https://docs.bedbase.org/bedbase/user/use-with-ai/): connecting an agent with SKILL.md or the MCP server
 - [BEDbase documentation](https://docs.bedbase.org/)
 - [geniml](https://pypi.org/project/geniml/) (Python), [gtars](https://crates.io/crates/gtars) (Rust), and [bedbaser](https://github.com/waldronlab/bedbaser) (R): clients that download and cache BED files

@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useRef, ReactNode, useState, useEffect } from 'react';
 import * as vg from '@uwdata/vgplot';
 import { UMAP_PARQUET_URL } from '../const.ts';
-import { MAX_CATEGORIES } from '../utils';
+import { MAX_CATEGORIES, UPLOAD_CATEGORY, UPLOAD_NAME } from '../utils';
 
 interface MosaicCoordinatorContextType {
   getCoordinator: () => vg.Coordinator;
@@ -78,6 +78,7 @@ export const MosaicCoordinatorProvider = ({ children }: { children: ReactNode })
     const coordinator = getCoordinator();
 
     await coordinator.exec([vg.sql`DELETE FROM data WHERE id = 'custom_point'` as any]);
+    coordinator.manager.cache()?.clear(); // the table changed: drop cached results, keep clients and running queries
   };
 
   const addCustomPoint = async (x: number, y: number, description: string = 'User uploaded BED file') => {
@@ -85,21 +86,26 @@ export const MosaicCoordinatorProvider = ({ children }: { children: ReactNode })
 
     await coordinator.exec([vg.sql`DELETE FROM data WHERE id = 'custom_point'` as any]);
 
+    // Name the columns: the published file's columns (and their order) can change.
     await coordinator.exec([
-      vg.sql`INSERT INTO data VALUES (
+      vg.sql`INSERT INTO data (
+        x, y, id, name, description, assay, cell_line, cell_type,
+        assay_category, cell_line_category, cell_type_category
+      ) VALUES (
         ${x},
         ${y},
         'custom_point',
-        'Your uploaded file',
-        '${description}',
+        ${vg.literal(UPLOAD_NAME)},
+        ${vg.literal(description)},
         'Uploaded BED',
         'Uploaded BED',
         'Uploaded BED',
-        20,
-        20,
-        20
+        ${UPLOAD_CATEGORY},
+        ${UPLOAD_CATEGORY},
+        ${UPLOAD_CATEGORY}
       )` as any,
     ]);
+    coordinator.manager.cache()?.clear(); // the table changed: drop cached results, keep clients and running queries
   };
 
   useEffect(() => {

@@ -1,5 +1,5 @@
 import subprocess
-from typing import Annotated
+from typing import Annotated, Literal
 
 from bbconf.bbagent import BedBaseAgent
 from bbconf.exceptions import (
@@ -25,7 +25,7 @@ from bedboss.refgenome_validator.main import ReferenceValidator
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response
 
-from .. import _LOGGER
+from .. import _LOGGER, umap_approx
 from ..const import (
     BIGBED_TIMEOUT_SECONDS,
     EXAMPLE_BED,
@@ -48,6 +48,7 @@ from ..data_models import (
     BedDigest,
     ChromLengthUploadModel,
     CollectionStatsRequest,
+    UmapPlacement,
 )
 from ..dependencies import get_bbagent, get_ref_validator
 from ..helpers import count_requests, test_query_parameter
@@ -355,6 +356,7 @@ def get_bed_neighbours(
     offset: int = Query(0, ge=0, description="Offset (>= 0)"),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
+    _require_ml(bbagent, "qdrant_file_backend")
     try:
         return bbagent.bed.get_neighbours(bed_id, limit=limit, offset=offset)
     except BEDFileNotFoundError as _:
@@ -376,6 +378,7 @@ def get_bed_embedding(
     """
     Returns embeddings for a single BED record.
     """
+    _require_ml(bbagent, "qdrant_file_backend")
     try:
         return bbagent.bed.get_embedding(bed_id)
     except BEDFileNotFoundError as _:
@@ -406,21 +409,79 @@ def embed_bed_file(
 
 @router.post(
     "/umap",
-    summary="Get UMAP coordinates for a bed file.",
-    response_model=list[float],
+    summary="Get a bed file's position on the UMAP.",
+    response_model=list[float] | UmapPlacement,
 )
 def umap_bed_file(
     file: UploadFile = File(...),
+    method: Literal["umap-approx", "umap"] = Query(
+        "umap-approx",
+        description="umap-approx places the file among its most similar files on the "
+        "bedbase.org map. umap runs this server's own UMAP model, if it has one; its "
+        "coordinates belong to the map that model was made from.",
+    ),
+    cloud: bool = Query(
+        False,
+        description="Return {x, y, matches, width} instead of [x, y]. matches are the "
+        "file's closest files on the map, and width is the standard deviation of the "
+        "Gaussian that bedbase.org draws on each of them. Both are null for method=umap.",
+    ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
-) -> list[float]:
+) -> list[float] | UmapPlacement:
     """
-    Compute UMAP coordinates for bed file
+    Get the `[x, y]` position of a bed file on the UMAP.
+
+    With `umap-approx` (the default), the position is approximate: the file is
+    placed among its most similar BED files on the map shown at bedbase.org.
+    Returns 422 if too few similar files are on the map, or if the embedding server
+    refuses the file (413 when the server says it is too large), with the reason in
+    `detail`. With `umap`, the server
+    projects the file with its own UMAP model, and returns 501 if it has none.
     """
-    _LOGGER.info("Computing UMAP coordinates for file..")
-    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "umap_encoder")
+    if method == "umap":
+        if getattr(bbagent.config, "umap_encoder", None) is None:
+            raise HTTPException(
+                status_code=501,
+                detail="The umap method is not available on this server.",
+            )
+        _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder")
+        with uploaded_region_set(file) as region_set:
+            x, y = bbagent.bed._get_umap_file(region_set).tolist()[0]
+        return UmapPlacement(x=x, y=y) if cloud else [x, y]
+
+    _LOGGER.info("Placing file on the UMAP..")
+    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file) as region_set:
-        coordinates = bbagent.bed._get_umap_file(region_set)
-    return coordinates.tolist()[0]
+        # Straight to the index: only ids are needed, and bbconf's
+        # bed_to_bed_search runs a database query for every result.
+        hits = bbagent.config.b2b_search_interface.query_search(
+            region_set, limit=MAX_SEARCH_LIMIT, with_payload=False, with_vectors=False
+        )
+    # Qdrant returns BED ids as dashed UUIDs.
+    neighbour_ids = [str(hit["id"]).replace("-", "") for hit in hits]
+    try:
+        placement = umap_approx.place(umap_approx.get_positions(), neighbour_ids)
+    except umap_approx.PositionsUnavailable as e:
+        _LOGGER.error(f"UMAP positions unavailable: {e}")
+        raise HTTPException(
+            status_code=503,
+            detail="The UMAP positions could not be loaded. Please try again later.",
+        )
+    except umap_approx.TooFewNeighbours as e:
+        _LOGGER.warning(f"Could not place file on the UMAP: {e}")
+        raise HTTPException(
+            status_code=422,
+            detail="Too few similar files are on the map.",
+        )
+    x, y = placement.point.tolist()
+    if not cloud:
+        return [x, y]
+    return UmapPlacement(
+        x=x,
+        y=y,
+        matches=placement.matches.tolist(),
+        width=umap_approx.cloud_width(placement),
+    )
 
 
 @router.post(
@@ -765,7 +826,7 @@ def bed_to_bed_search(
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
     _LOGGER.info("Searching for bedfiles...")
-    _require_ml(bbagent, "b2b_search_interface")
+    _require_ml(bbagent, "qdrant_file_backend", "r2v_encoder", "b2b_search_interface")
     with uploaded_region_set(file, validate_for_search=True) as region_set:
         return bbagent.bed.bed_to_bed_search(region_set, limit=limit, offset=offset)
 

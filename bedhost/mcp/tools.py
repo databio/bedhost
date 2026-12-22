@@ -37,12 +37,14 @@ from bbconf.exceptions import (
     BEDFileNotFoundError,
     BedSetNotFoundError,
     EmbeddingServerError,
+    QdrantInstanceNotInitializedError,
     SnapshotNotFoundError,
     TokenizeFileNotExistError,
 )
 from bbconf.models.base_models import BedSnapshotResult, StatsReturn
 from bbconf.models.bedset_models import BedSetMetadata
 from pydantic import ValidationError
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from bedhost import _LOGGER
 from bedhost._version import __version__ as bedhost_version
@@ -330,16 +332,22 @@ def _tool(fn):
             # crash; call_tool reports it as "internal".
             outcome = "error=internal"
             raise
-        except EmbeddingServerError as e:
-            # The embedding server is down or refused us: not the caller's
-            # fault. The detail goes to the log only, as in the REST API.
+        except (
+            EmbeddingServerError,
+            QdrantInstanceNotInitializedError,
+            ResponseHandlingException,
+        ) as e:
+            # An embedding server or the Qdrant vector index is down or refused
+            # us: not the caller's fault. The detail goes to the log only, as in
+            # the REST API.
             outcome = "error=unavailable"
-            _LOGGER.error(f"mcp tool={fn.__name__} embedding server error: {e}")
+            _LOGGER.error(f"mcp tool={fn.__name__} search unavailable: {e}")
             raise tool_error(
                 "unavailable",
-                "The text search service is unavailable right now.",
-                "Try again later, or query by a GEO/ENCODE accession or a "
-                "32-character BED id, which need no text search.",
+                "Search is unavailable right now.",
+                "Try again later, or call search_bed with a GEO/ENCODE accession "
+                "or a 32-character BED id, which need neither text nor vector "
+                "search.",
             ) from e
         except (BedBaseConfError, ValueError) as e:
             outcome = "error=invalid_input"

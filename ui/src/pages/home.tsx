@@ -14,7 +14,7 @@ import {useStats} from '../queries/useStats.ts';
 import {motion} from 'framer-motion';
 
 const SKILL_PROMPT = `Read ${window.location.origin}/SKILL.md, then find CTCF ChIP-seq BED files in K562 on hg38.`;
-const AI_DOCS_URL = 'https://docs.bedbase.org/bedhost/mcp/';
+const AI_DOCS_URL = 'https://docs.bedbase.org/bedbase/user/use-with-ai/';
 
 export const Home = () => {
   const [searchTerm, setSearchTerm] = useState('');

@@ -169,12 +169,22 @@ export const convertStatusCodeToMessage = (statusCode: number | undefined) => {
       return 'Not Found';
     case 500:
       return 'Internal Server Error';
+    case 503:
+      return 'Service Unavailable';
     default:
       return 'Unknown Error';
   }
 };
 
 export const MAX_CATEGORIES = 40;
+// Categories 0..MAX_CATEGORIES-1 are the most common values of a column; OTHER_CATEGORY
+// holds every other value. The uploaded file has a category of its own, one past
+// every real one, so it never shares a colour, a legend row or a filter with real files.
+export const OTHER_CATEGORY = MAX_CATEGORIES;
+export const UPLOAD_CATEGORY = MAX_CATEGORIES + 1;
+export const UPLOAD_NAME = 'Your uploaded file';
+const OTHER_COLOR = '#cccccc';
+const UPLOAD_COLOR = '#000000';
 
 export const categoryPalette = [
   '#e6194b',
@@ -218,6 +228,17 @@ export const categoryPalette = [
   '#c994c7',
   '#daa520',
 ];
+
+/** Colours by category: the palette, grey for Other and for UNKNOWN, black for the upload. */
+export const categoryColorsFor = (legendItems: { name: string; category: number }[]) => {
+  const colors = categoryPalette.slice(0, MAX_CATEGORIES);
+  colors[OTHER_CATEGORY] = OTHER_COLOR;
+  colors[UPLOAD_CATEGORY] = UPLOAD_COLOR;
+  for (const item of legendItems) {
+    if (item.name === 'UNKNOWN' && item.category < MAX_CATEGORIES) colors[item.category] = OTHER_COLOR;
+  }
+  return colors;
+};
 
 // Point-in-polygon test using ray casting algorithm
 export const isPointInPolygon = (point: { x: number; y: number }, polygon: { x: number; y: number }[]) => {

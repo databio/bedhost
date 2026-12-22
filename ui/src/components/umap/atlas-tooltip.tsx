@@ -71,23 +71,28 @@ const TooltipContent = ({ tooltip }: { tooltip: TooltipProps['tooltip']; showLin
 };
 
 export class AtlasTooltip {
+  // React renders into an element of our own, not into the node embedding-atlas owns:
+  // embedding-atlas tears the tooltip down during React's commit (the map remounts after
+  // every upload and removal) and empties its node at once, so React's deferred unmount
+  // must find its nodes still inside this element.
+  private el = document.createElement('div');
   private root: Root;
   private showLink: boolean;
 
   constructor(target: HTMLElement, props: TooltipProps) {
-    // Create a React root and render your component
-    this.root = createRoot(target);
+    target.append(this.el);
+    this.root = createRoot(this.el);
     this.showLink = props.showLink || false;
     this.update(props);
   }
 
   update(props: TooltipProps) {
-    // Re-render with new props
     this.root.render(<TooltipContent tooltip={props.tooltip} showLink={this.showLink} />);
   }
 
   destroy() {
-    // Unmount the React component
-    this.root.unmount();
+    // Called inside React's commit, where a root cannot be unmounted synchronously.
+    const root = this.root;
+    setTimeout(() => root.unmount(), 0);
   }
 }

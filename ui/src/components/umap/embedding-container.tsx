@@ -5,7 +5,10 @@ import type { EmbeddingPlotRef } from './embedding-plot.tsx';
 import { EmbeddingLegend } from './embedding-legend.tsx';
 import { EmbeddingTable } from './embedding-table.tsx';
 import { useBedCart } from '../../contexts/bedcart-context';
-import { useBedUmap } from '../../queries/useBedUmap.ts';
+import { categoryColorsFor } from '../../utils';
+import { useBedUmap, umapErrorMessage } from '../../queries/useBedUmap.ts';
+import type { UmapPlacement } from '../../queries/useBedUmap.ts';
+import { cloudFor } from './upload-cloud.ts';
 import { EmbeddingStats } from './embedding-stats.tsx';
 import { EmbeddingSelections } from './embedding-selections.tsx';
 import type { SelectionBucket } from './embedding-selections.tsx';
@@ -52,7 +55,7 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
   } = props;
 
   const { addMultipleBedsToCart } = useBedCart();
-  const { mutateAsync: getUmapCoordinates } = useBedUmap();
+  const { mutateAsync: getUmapPlacement } = useBedUmap();
   
   const contentRef = useRef<HTMLDivElement>(null);
   const placeholderRef = useRef<HTMLDivElement>(null);
@@ -64,12 +67,17 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
   const [backdropVisible, setBackdropVisible] = useState(false);
   const [embeddingHeight, setEmbeddingHeight] = useState(500);
   const [legendItems, setLegendItems] = useState<any[]>([]);
+  // Greys UNKNOWN, as on /umap. To keep its palette colour here, use categoryColorsFor([]).
+  const categoryColors = useMemo(() => categoryColorsFor(legendItems), [legendItems]);
   const [filterSelection, setFilterSelection] = useState<any>(null);
   const [colorGrouping, setColorGrouping] = useState('cell_line_category');
   const [selectedPoints, setSelectedPoints] = useState<any[]>([]);
   const [addedToCart, setAddedToCart] = useState(false);
   const [file, setFile] = useState<File | null>(uploadedFile || null);
-  const [customCoordinates, setCustomCoordinates] = useState<number[] | null>(null);
+  const [placement, setPlacement] = useState<UmapPlacement | null>(null);
+  const [umapError, setUmapError] = useState<string | null>(null);
+  const customCoordinates = useMemo(() => (placement ? [placement.x, placement.y] : null), [placement]);
+  const uploadCloud = useMemo(() => (placement ? cloudFor(placement) : null), [placement]);
   const [buckets, setBuckets] = useState<SelectionBucket[]>([]);
 
   const bucketPoints = useMemo(() => {
@@ -220,7 +228,8 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
   const handleFileRemove = () => {
     embeddingPlotRef.current?.handleFileRemove();
     setFile(null);
-    setCustomCoordinates(null);
+    setPlacement(null);
+    setUmapError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -270,10 +279,18 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
 
   useEffect(() => {
     if (!file) return;
-    (async () => {
-      const coordinates = await getUmapCoordinates(file);
-      setCustomCoordinates(coordinates);
-    })();
+    let current = true; // ignore the answer for a file that was replaced meanwhile
+    setUmapError(null);
+    getUmapPlacement(file)
+      .then((p) => {
+        if (current) setPlacement(p);
+      })
+      .catch((error) => {
+        if (current) setUmapError(umapErrorMessage(error));
+      });
+    return () => {
+      current = false;
+    };
   }, [file]);
 
   useImperativeHandle(ref, () => ({
@@ -400,7 +417,9 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
                       }, 500);
                     }}
                   >
-                    {addedToCart ? 'Adding...' : `Add ${effectiveSelection.length} to Cart`}
+                    {addedToCart
+                      ? 'Adding...'
+                      : `Add ${effectiveSelection.filter((p) => p.identifier !== 'custom_point').length} to Cart`}
                   </span>
                 </span>
               ) : (
@@ -416,6 +435,8 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
                 centerInitial={state === 'compact' ? centerInitial : false}
                 tooltipInitial={state === 'compact' ? tooltipInitial : true}
                 customCoordinates={customCoordinates}
+                uploadCloud={uploadCloud}
+                categoryColors={categoryColors}
                 customFilename={file?.name || undefined}
                 simpleTooltip={state === 'compact' ? simpleTooltip : false}
                 colorGrouping={colorGrouping}
@@ -428,6 +449,14 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
                 onEmbeddingHeightChange={setEmbeddingHeight}
                 highlightPoints={bucketPoints}
               />
+              {umapError && (
+                <span
+                  className='badge text-bg-warning position-absolute fw-normal text-wrap text-start'
+                  style={{ bottom: '0.5rem', left: '0.5rem', zIndex: 9999, maxWidth: '80%' }}
+                >
+                  {umapError}
+                </span>
+              )}
             </div>
             <div className='expandable-card__secondary'>
               <div className='card border overflow-hidden mt-2' style={{ height: `calc(100vh - ${embeddingHeight + 26}px)` }}>
@@ -443,6 +472,7 @@ export const EmbeddingContainer = forwardRef<EmbeddingContainerRef, Props>((prop
               {embeddingPlotRef && (
                 <EmbeddingLegend
                   legendItems={legendItems}
+                  categoryColors={categoryColors}
                   filterSelection={filterSelection}
                   handleLegendClick={(item) => embeddingPlotRef.current?.handleLegendClick(item)}
                   colorGrouping={colorGrouping}

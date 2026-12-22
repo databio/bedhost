@@ -100,3 +100,20 @@ class BatchBedRequest(BaseModel):
 
 class CollectionStatsRequest(BaseModel):
     ids: list[str]
+
+
+class UmapPlacement(BaseModel):
+    """An uploaded file's place on the bedbase.org UMAP, with the cloud drawn around it."""
+
+    x: float
+    y: float
+    matches: list[tuple[float, float]] | None = Field(
+        None,
+        description="Positions of the file's closest matches on the map, nearest "
+        "first (up to 10). Null for method=umap.",
+    )
+    width: float | None = Field(
+        None,
+        description="Standard deviation, in map units, of the Gaussian drawn on "
+        "each match. Null for method=umap.",
+    )

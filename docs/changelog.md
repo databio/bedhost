@@ -2,6 +2,30 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [0.17.0] - 2026-12-22
+
+### Added
+- `/v1/bed/umap` takes `method`: `umap-approx` (default) or `umap`.
+- `/v1/bed/umap` takes `cloud=true` and then returns `{x, y, matches, width}`: the file's closest matches on the map and the width of the cloud the website draws around it. Without it, the route still returns `[x, y]`.
+- The website draws an uploaded file on the map as a shaded cloud built from its closest matches. A file whose matches sit in two places shows both. After an upload, the map zooms out to show the whole cloud.
+
+### Changed
+- The region model (`path.region2vec`) now also comes from an embedding server: the production configs set `embedding_server.region_url` from AWS SSM (`EMBEDDING_REGION_URL`). bedhost no longer loads any embedding model, so it uses much less memory, and the Docker image no longer has torch. BED embeddings and search results stay the same.
+- **Breaking:** `/v1/bed/embed`, `/v1/bed/umap`, and `/v1/bed/search/bed` take at most 1,000,000 regions per file (before: 5,000,000). Larger files return 413.
+- By default, `/v1/bed/umap` no longer runs a UMAP model. It places a file among its most similar BED files on the published map, and returns 422 when fewer than 3 of them are on the map. The production configs no longer set `path.umap_model`, so bedhost does not load that model.
+- The reference genome validator loads on the first `/v1/bed/analyze-genome` request instead of at startup, so bedhost starts with about 130 MB less memory.
+- Requires bbconf 0.18.1.
+- The search page's map shows files with an UNKNOWN cell line in grey, as /umap does.
+
+### Fixed
+- An uploaded BED file now appears in the right place on the website's UMAP. Before, `/v1/bed/umap` used a model made for an older map with a different layout.
+- When the Qdrant vector index is off or can't be reached, similar files, embeddings, BED file search, and text search return 503 instead of 500, and the MCP tools report `unavailable`.
+- The website says why an uploaded file could not be placed on the map (too few similar files are on it, or the service is down). Before, it showed nothing.
+- An uploaded file shows on the website's map again. The website added it to its copy of the map with the wrong columns, so every upload failed.
+- When the embedding server refuses an uploaded BED file (for example, one with a region too wide for the model), `/v1/bed/embed`, `/v1/bed/umap`, and `/v1/bed/search/bed` return 422 (413 if the server says the file is too large) with the server's reason, instead of 503 "try again later". The website shows that reason on the map and in BED file search.
+- Website map fixes for uploads: the upload's legend entry no longer shares a colour with a real cell line, hover tooltips keep working after an upload, removing an upload with its tooltip open no longer throws an error, and a file name with a quote no longer breaks the upload.
+- Clicking points on the website's map no longer drops the uploaded file from the selection list, and removing an upload whose legend row is filtered or pinned no longer leaves the map empty.
+
 ## [0.16.1] - 2026-12-01
 
 ### Fixed
