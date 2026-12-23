@@ -2,7 +2,7 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
-## [Unreleased]
+## [0.17.1] - 2026-12-22
 
 ### Removed
 - `dev.Dockerfile`, a byte-for-byte copy of `Dockerfile`. The dev workflows build `Dockerfile`.
