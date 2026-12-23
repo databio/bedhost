@@ -2,6 +2,17 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [0.17.1] - 2026-12-22
+
+### Removed
+- `dev.Dockerfile`, a byte-for-byte copy of `Dockerfile`. The dev workflows build `Dockerfile`.
+- `qdrant.text_collection` from the production and test configs. Only bbconf's bi-vector text search used that collection, and bedhost never called it; from bbconf 0.19.0 that search is off unless the collection is configured. Text search is unchanged.
+- `interactive.py`, a scratch script for the old bi-vector search that no longer ran.
+
+### Changed
+- Requires bbconf 0.19.0, which moves UMAP (numba, umap-learn, scikit-learn) to an optional extra that the default image leaves out, so the image is about 400 MB smaller.
+- UMAP is off by default but not removed. `method=umap` on `/v1/bed/umap` works when bedhost is installed with the new `umap` extra (Docker: `--build-arg WITH_UMAP=true`) and the config sets `path.umap_model`; otherwise it returns 501.
+
 ## [0.17.0] - 2026-12-22
 
 ### Added

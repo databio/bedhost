@@ -25,14 +25,18 @@ COPY pyproject.toml /app/pyproject.toml
 # installed as a distribution here. Every embedding model runs on an
 # embedding server, so the image has no torch (container-smoke.sh checks).
 # --extra mcp: serve the MCP server at /mcp.
-RUN uv pip install -r pyproject.toml --extra mcp --system --no-cache-dir --compile-bytecode
+# WITH_UMAP=true adds the umap extra for method=umap on /v1/bed/umap (about 400 MB;
+# also set path.umap_model). Off by default.
+ARG WITH_UMAP=false
+RUN uv pip install -r pyproject.toml --extra mcp $( [ "$WITH_UMAP" = true ] && echo --extra umap ) \
+    --system --no-cache-dir --compile-bytecode
 
 COPY . /app
 RUN python -m compileall -q /app/bedhost
 
 # Unprivileged runtime user. /app and site-packages stay root-owned (read-only to the app).
 RUN useradd --system --uid 10001 --user-group --create-home --home-dir /home/bedhost --shell /usr/sbin/nologin bedhost
-# NUMBA_CACHE_DIR: the UMAP projection (umap-learn) compiles numba code on first use
+# NUMBA_CACHE_DIR: a UMAP model (WITH_UMAP=true) compiles numba code on first use
 ENV HOME=/home/bedhost \
     NUMBA_CACHE_DIR=/home/bedhost/.cache/numba \
     LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2

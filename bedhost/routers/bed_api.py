@@ -435,8 +435,9 @@ def umap_bed_file(
     placed among its most similar BED files on the map shown at bedbase.org.
     Returns 422 if too few similar files are on the map, or if the embedding server
     refuses the file (413 when the server says it is too large), with the reason in
-    `detail`. With `umap`, the server
-    projects the file with its own UMAP model, and returns 501 if it has none.
+    `detail`. With `umap`, the server projects the file with its own UMAP model.
+    That is off unless the server has the `umap` extra and `path.umap_model` is
+    set; otherwise it returns 501.
     """
     if method == "umap":
         if getattr(bbagent.config, "umap_encoder", None) is None:
