@@ -12,7 +12,6 @@ import { HomeAlt2 } from './pages/home_alt2.tsx';
 import { Metrics } from './pages/metrics.tsx';
 import { BEDUmap } from './pages/bed-umap.tsx';
 import { BEDAnalytics } from './pages/bed-analytics.tsx';
-import init from '@databio/gtars';
 import { HelmetProvider } from 'react-helmet-async';
 import { MosaicCoordinatorProvider } from './contexts/mosaic-coordinator-context.tsx';
 
@@ -132,9 +131,6 @@ const reportRoute = (state: typeof router.state) => {
 };
 reportRoute(router.state);
 router.subscribe(reportRoute);
-
-// initialize gtars:
-init();
 
 // entry point
 ReactDOM.createRoot(document.getElementById('root')!).render(

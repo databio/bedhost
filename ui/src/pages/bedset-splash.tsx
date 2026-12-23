@@ -125,12 +125,14 @@ export const BedsetSplash = () => {
             </div>
           </div>
 
-          <div className='row mb-4'>
-            <div className='col-12'>
-              <h5 className='fw-bold'>Plots</h5>
-              <Plots metadata={metadata!} />
+          {Object.values(metadata?.plots ?? {}).some(Boolean) && (
+            <div className='row mb-4'>
+              <div className='col-12'>
+                <h5 className='fw-bold'>Plots</h5>
+                <Plots metadata={metadata!} />
+              </div>
             </div>
-          </div>
+          )}
 
           <div className='row mb-4'>
             <h5 className='fw-bold'>Constituent BED Files</h5>

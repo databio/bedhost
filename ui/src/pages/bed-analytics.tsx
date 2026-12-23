@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Layout } from '../components/layout.tsx';
-import { RegionSet, ChromosomeStatistics } from '@databio/gtars';
+import init, { RegionSet, ChromosomeStatistics } from '@databio/gtars';
 import { handleBedFileInput } from '../utils.ts';
 import { bytesToSize } from '../utils.ts';
 import ChromosomeStatsPanel from '../components/bed-analytics-components/chromosome-stats-panel.tsx';
@@ -76,6 +76,8 @@ export const BEDAnalytics = () => {
       setTotalProcessingTime(null);
 
       try {
+        // Only this page needs gtars. A second call does nothing.
+        await init();
         const startTime = performance.now();
 
         const syntheticEvent = {

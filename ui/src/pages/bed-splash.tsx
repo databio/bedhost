@@ -19,6 +19,9 @@ import { SearchBedSetResultCards } from '../components/search/text2bedset/t2bs-s
 
 type BedMetadata = components['schemas']['BedMetadataAll'];
 
+const statistic = (value: number | null | undefined, unit = '') =>
+  value == null ? 'Not available' : value.toLocaleString() + unit;
+
 export const BedSplash = () => {
   const params = useParams();
   const bedId = params.id;
@@ -259,19 +262,19 @@ export const BedSplash = () => {
                     <tbody className='text-sm'>
                       <tr>
                         <td className='fst-italic' style={{ width: '200px' }}>Number of Regions</td>
-                        <td>{(metadata?.stats?.number_of_regions || 0).toLocaleString()}</td>
+                        <td>{statistic(metadata?.stats?.number_of_regions)}</td>
                       </tr>
                       <tr>
                         <td className='fst-italic'>Median TSS Distance</td>
-                        <td>{(metadata?.stats?.median_tss_dist || 0).toLocaleString()} bp</td>
+                        <td>{statistic(metadata?.stats?.median_tss_dist, ' bp')}</td>
                       </tr>
                       <tr>
                         <td className='fst-italic'>Mean Region Width</td>
-                        <td>{(metadata?.stats?.mean_region_width || 0).toLocaleString()} bp</td>
+                        <td>{statistic(metadata?.stats?.mean_region_width, ' bp')}</td>
                       </tr>
                       <tr>
                         <td className='fst-italic'>GC Content</td>
-                        <td>{(metadata?.stats?.gc_content || 0).toLocaleString()}</td>
+                        <td>{statistic(metadata?.stats?.gc_content)}</td>
                       </tr>
                       {Array(Math.max(0, filteredKeys.length - 4))
                         .fill(null)

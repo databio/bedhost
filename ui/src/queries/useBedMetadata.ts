@@ -1,8 +1,10 @@
 import type { components } from '../../bedbase-types.d.ts';
 import { useQuery } from '@tanstack/react-query';
 import { useBedbaseApi } from '../contexts/api-context';
+import type { PlotNumbers } from '../components/bed-splash-components/plot-specs';
 
 type BedMetadataResponse = components['schemas']['BedMetadataAll'];
+type Response = BedMetadataResponse & { stats?: { distributions?: PlotNumbers | null } | null };
 
 type BedMetadataQuery = {
   md5?: string;
@@ -23,12 +25,13 @@ export const useBedMetadata = (query: BedMetadataQuery) => {
   }
 
   return useQuery({
-    queryKey: ['bed-metadata', md5],
+    queryKey: ['bed-metadata', md5, getFull],
     queryFn: async () => {
-      const { data } = await api.get<BedMetadataResponse>(`/bed/${md5}/metadata?full=${getFull}`);
+      // distributions: the few KB of numbers that the plots are drawn from
+      const { data } = await api.get<Response>(`/bed/${md5}/metadata?full=${getFull}&distributions=${getFull}`);
       return data;
     },
     enabled: enabled,
-    staleTime: 0,
+    staleTime: 5 * 60 * 1000,
   });
 };
