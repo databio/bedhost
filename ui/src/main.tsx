@@ -16,6 +16,10 @@ import init from '@databio/gtars';
 import { HelmetProvider } from 'react-helmet-async';
 import { MosaicCoordinatorProvider } from './contexts/mosaic-coordinator-context.tsx';
 
+// telltale (error reports and feedback notes)
+import { errDetail, initTelltale, report, setRoute } from './telltale.ts';
+import { RouteError } from './components/common/route-error.tsx';
+
 // css stuff
 import 'bootstrap/dist/css/bootstrap.min.css';
 import 'bootstrap/dist/js/bootstrap.bundle.min.js';
@@ -31,6 +35,9 @@ import { BedCart } from './pages/bed-cart.tsx';
 import { SearchPage } from './pages/search.tsx';
 import { Downloads } from './pages/downloads.tsx';
 import { AnalysisFiles } from './pages/analysis-files.tsx';
+
+// before React renders, so an error thrown while mounting is reported too
+initTelltale();
 
 // create the query client
 const queryClient = new QueryClient({
@@ -49,6 +56,11 @@ const queryClient = new QueryClient({
         toast.error(detail);
         return;
       }
+      // Failed axios calls are reported by the axios interceptor (api-context.tsx);
+      // report any other query error here.
+      if (!error?.isAxiosError) {
+        report('query_error', { message: error?.message, detail: errDetail(error) });
+      }
       //
       // console.error(error);
       // toast.error(`Something went wrong: ${error.message}`);
@@ -57,7 +69,7 @@ const queryClient = new QueryClient({
 });
 
 // create the router
-const router = createBrowserRouter([
+const routes = [
   {
     path: '/',
     element: <Home />,
@@ -110,7 +122,16 @@ const router = createBrowserRouter([
     path: '/files',
     element: <AnalysisFiles />,
   },
-]);
+];
+
+const router = createBrowserRouter(routes.map((r) => ({ ...r, errorElement: <RouteError /> })));
+
+// telltale wants the route pattern ('/bed/:id'), never the real URL
+const reportRoute = (state: typeof router.state) => {
+  setRoute(state.matches[state.matches.length - 1]?.route.path || '/');
+};
+reportRoute(router.state);
+router.subscribe(reportRoute);
 
 // initialize gtars:
 init();

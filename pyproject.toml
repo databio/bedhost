@@ -105,8 +105,9 @@ markers = [
 
 [tool.ruff]
 line-length = 88
-# Root-level experimentation script, not part of the package.
-extend-exclude = ["interactive.py"]
+# Root-level experimentation script (not part of the package), and the vendored
+# telltale copy, which follows telltale's own style and is never edited here.
+extend-exclude = ["interactive.py", "bedhost/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

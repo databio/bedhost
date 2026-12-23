@@ -6,7 +6,7 @@ To connect your agent to it, see [Use BEDbase with AI agents](/bedbase/user/use-
 
 ## Tools
 
-Every tool is read-only.
+Every tool in this table is read-only.
 
 | Tool | What it does |
 |---|---|
@@ -21,6 +21,8 @@ Every tool is read-only.
 | `list_assays` | Valid assay names for the `assay` filter |
 | `get_platform_stats` | Totals of BED files, BEDsets, and genomes |
 | `list_exports` | Bulk metadata exports (Parquet) for offline analysis |
+
+A server that takes feedback (see [Feedback and error reports](deployment.md#feedback-and-error-reports)) also has `send_feedback`, the only tool that writes. It sends the maintainers a note about a problem or a missing feature.
 
 Results come in pages. Each page starts with a short summary, and the
 agent passes `next_page_token` back to get more.

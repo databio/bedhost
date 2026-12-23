@@ -142,4 +142,9 @@ same files are also on S3 (the `s3` access method).
   you: `geniml` (Python), `gtars` (Rust), and `bedbaser` (R).
 - Link people to `https://bedbase.org/bed/{id}` so they can see the file's
   page, plots, and genome browser view.
-- The API is read-only and needs no key.
+- The API is read-only and needs no key. The one exception is feedback. When
+  `GET $API/service-info` says `"feedback": true`, you can report something
+  that did not work or is missing: `POST $API/feedback` with JSON
+  `{"text": "what happened", "category": "bug|idea|question|other"}`
+  (the MCP server's `send_feedback` tool does the same). No secrets or
+  personal data in the text.

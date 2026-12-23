@@ -4,6 +4,7 @@ import { StatusCircle } from './badges/status-circles';
 import { SEO } from './seo';
 import { Nav } from './nav/nav';
 import { ConnectionBanner } from './common/connection-banner';
+import { FeedbackButton } from './common/feedback-button';
 
 type LayoutProps = {
   children: React.ReactNode;
@@ -58,7 +59,10 @@ const Footer = () => {
             )}
           </div>
         </div>
-        <div className='ms-auto'>
+        <div className='ms-auto me-3'>
+          <FeedbackButton />
+        </div>
+        <div>
           <a href='https://databio.org/'>
             <img src='/databio_logo.svg' alt='Sheffield Computational Biology Lab' width='200' />
           </a>

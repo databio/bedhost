@@ -52,6 +52,11 @@ from ..data_models import (
 )
 from ..dependencies import get_bbagent, get_ref_validator
 from ..helpers import count_requests, test_query_parameter
+from ..tt import genome_unsupported as tt_genome_unsupported
+from ..tt import not_found as tt_not_found
+from ..tt import region_timeout as tt_region_timeout
+from ..tt import report_search as tt_report_search
+from ..tt import search_unavailable as tt_search_unavailable
 from ..uploads import uploaded_region_set
 
 router = APIRouter(prefix="/v1/bed", tags=["bed"])
@@ -161,13 +166,17 @@ def list_beds(
     every other page.
     """
 
-    return bbagent.bed.get_ids_list(
+    result = bbagent.bed.get_ids_list(
         limit=limit,
         offset=offset,
         genome=genome,
         bed_compliance=bed_compliance,
         after=after,
     )
+    if genome and not result.results and offset == 0 and after is None:
+        if genome not in set(bbagent.get_reference_genomes().values()):
+            tt_genome_unsupported(genome)
+    return result
 
 
 @router.get(
@@ -193,6 +202,7 @@ def get_bed_metadata(
     try:
         return bbagent.bed.get(bed_id, full=full)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED file not found",
@@ -212,6 +222,7 @@ def get_bed_plots(
     try:
         return bbagent.bed.get_plots(bed_id)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED plots not found",
@@ -231,6 +242,7 @@ def get_bed_files(
     try:
         return bbagent.bed.get_files(bed_id)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED files not found",
@@ -254,6 +266,7 @@ def get_bed_stats(
     try:
         return bbagent.bed.get_stats(bed_id, distributions=distributions)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED stats not found",
@@ -308,6 +321,7 @@ def get_bed_classification(
     try:
         return bbagent.bed.get_classification(bed_id)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED classification not found",
@@ -360,6 +374,7 @@ def get_bed_neighbours(
     try:
         return bbagent.bed.get_neighbours(bed_id, limit=limit, offset=offset)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED neighbours not found",
@@ -382,6 +397,7 @@ def get_bed_embedding(
     try:
         return bbagent.bed.get_embedding(bed_id)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail="BED embedding not found",
@@ -628,6 +644,7 @@ def get_regions_for_bedfile(
         )
     except subprocess.TimeoutExpired:
         _LOGGER.warning(f"Region query timed out for bed_id={bed_id}, chrom={chr_num}")
+        tt_region_timeout(bed_id)
         raise HTTPException(status_code=504, detail="Region query timed out.")
     except subprocess.CalledProcessError as e:
         _LOGGER.error(
@@ -766,10 +783,13 @@ def text_to_bed_search(
         f"Searching for: '{query}' with limit='{limit}' and offset='{offset}' and genome='{genome}' and assay='{assay}'"
     )
     try:
-        return search_bed(
+        outcome = search_bed(
             bbagent, query, genome=genome, assay=assay, limit=limit, offset=offset
-        ).result
+        )
+        tt_report_search(outcome.kind, query, outcome.result.results, genome)
+        return outcome.result
     except MLUnavailable:
+        tt_search_unavailable("ml_disabled")
         # Only free-text queries need the dense encoder, which isn't loaded when
         # bbconf runs with ``init_ml=False`` (CI / BEDHOST_INIT_ML=false). Exact
         # ids and GEO/ENCODE accessions still work then.
@@ -799,13 +819,15 @@ def exact_search(
     offset: int = Query(0, ge=0, description="Offset (>= 0)"),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
-    return bbagent.bed.sql_search(
+    result = bbagent.bed.sql_search(
         query=query,
         genome=genome,
         assay=assay,
         limit=limit,
         offset=offset,
     )
+    tt_report_search("exact", query, result.results, genome)
+    return result
 
 
 @router.post(
@@ -896,6 +918,7 @@ def get_ref_gen_results(
     try:
         return bbagent.bed.get_reference_validation(bed_id)
     except BEDFileNotFoundError as _:
+        tt_not_found("bed", bed_id)
         raise HTTPException(
             status_code=404,
             detail=f"Bed file {bed_id} not found",

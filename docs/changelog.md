@@ -2,6 +2,12 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [Unreleased]
+
+### Added
+- Error and feedback reporting with [telltale](https://github.com/databio/telltale), off unless `TELLTALE_DB_URL` is set (see [Deploying bedbase.org](guide/deployment.md#feedback-and-error-reports)). It records errors, slow requests, empty or failed searches and unknown ids in its own tables, and never the text of a search. It takes notes from a Send feedback button on the website, from `POST /v1/feedback`, and from the MCP `send_feedback` tool.
+- `/v1/service-info` has a `feedback` field: whether the server takes notes. The website shows the Send feedback button only when it does.
+
 ## [0.17.1] - 2026-12-22
 
 ### Removed

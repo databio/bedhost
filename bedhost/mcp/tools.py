@@ -10,6 +10,7 @@ bedhost.core, the pure bedhost.const, the MCP SDK, and the stdlib.
 tests/mcp/test_layering.py enforces it.
 """
 
+import contextvars
 import difflib
 import functools
 import inspect
@@ -202,6 +203,40 @@ def _drop_patterns(schema):
     return schema
 
 
+# Set by bedhost.main to the bedhost.tt module (telltale hooks). It stays None
+# in stdio mode so this module keeps off the web stack (see the docstring above).
+telemetry = None
+
+
+def set_telemetry(module) -> None:
+    """Wire in telltale. The send_feedback tool is offered only while it is on."""
+    global telemetry
+    telemetry = module
+    if module.enabled() and "send_feedback" not in _PARAMS:
+        _PARAMS["send_feedback"] = tuple(inspect.signature(send_feedback).parameters)
+        mcp.add_tool(
+            send_feedback,
+            name="send_feedback",
+            description=(send_feedback.__doc__ or "").strip(),
+            annotations=ToolAnnotations(readOnlyHint=False, openWorldHint=False),
+        )
+
+
+_client_var: contextvars.ContextVar = contextvars.ContextVar(
+    "bedhost_mcp_client", default=None
+)
+
+
+def _client_info(context) -> dict | None:
+    """The MCP client's name and version from the session handshake, if known."""
+    try:
+        params = context.request_context.session.client_params
+        info = params.client_info
+        return {"name": info.name, "version": info.version}
+    except Exception:
+        return None
+
+
 class _StrictMCP(MCPServer):
     """Four changes to the SDK's tools.
 
@@ -225,6 +260,34 @@ class _StrictMCP(MCPServer):
         return tools
 
     async def call_tool(self, name, arguments, context=None):
+        """Run the tool and count the call in telltale (when it is wired in)."""
+        start = time.perf_counter()
+        code, ok = None, True
+        _client_var.set(_client_info(context))
+        if telemetry is not None:
+            telemetry.begin_mcp_call(name, _client_var.get())
+        try:
+            result = await self._call_checked(name, arguments, context)
+            if isinstance(result, CallToolResult) and result.is_error:
+                ok, code = False, "tool_error"
+            return result
+        except ToolError as exc:
+            ok, code = False, error_code(exc) or "tool_error"
+            raise
+        except Exception as exc:
+            ok, code = False, f"exception:{type(exc).__name__}"
+            raise
+        finally:
+            if telemetry is not None:
+                telemetry.record_mcp(
+                    name,
+                    ok,
+                    code,
+                    int((time.perf_counter() - start) * 1000),
+                    _client_info(context),
+                )
+
+    async def _call_checked(self, name, arguments, context=None):
         params = _PARAMS.get(name)
         if params is not None and (unknown := sorted(set(arguments) - set(params))):
             hint = None
@@ -324,6 +387,9 @@ def _tool(fn):
             raise
         except _NOT_FOUND as e:
             outcome = "error=not_found"
+            if telemetry is not None and (kwargs.get("id") or args):
+                kind = "bedset" if isinstance(e, BedSetNotFoundError) else "bed"
+                telemetry.not_found(kind, str(kwargs.get("id") or args[0])[:100])
             hint = next((h for t, h in _NOT_FOUND_HINTS if isinstance(e, t)), None)
             raise tool_error("not_found", str(e), hint) from e
         except ValidationError:
@@ -341,6 +407,12 @@ def _tool(fn):
             # us: not the caller's fault. The detail goes to the log only, as in
             # the REST API.
             outcome = "error=unavailable"
+            if telemetry is not None:
+                telemetry.search_unavailable(
+                    "embedding_server_down"
+                    if isinstance(e, EmbeddingServerError)
+                    else "vector_index_down"
+                )
             _LOGGER.error(f"mcp tool={fn.__name__} search unavailable: {e}")
             raise tool_error(
                 "unavailable",
@@ -492,6 +564,8 @@ def search_bed(
             backend(), query, genome=genome, assay=assay, limit=page_size, offset=offset
         )
     except MLUnavailable:
+        if telemetry is not None:
+            telemetry.search_unavailable("ml_disabled")
         return _page(
             [],
             "Semantic search is off on this server (no ML models), so nothing "
@@ -508,6 +582,8 @@ def search_bed(
         )
 
     rows = _hits(outcome.result)
+    if telemetry is not None and offset == 0:
+        telemetry.report_search(outcome.kind, query, outcome.result.results, genome)
     total = None
     where = "".join(f" {k}={v}" for k, v in (("genome", genome), ("assay", assay)) if v)
     hint = _next_get_bed(rows)
@@ -749,6 +825,9 @@ def list_bed(
 
     result = _cached(("list_bed", genome, bed_compliance, page_size, after), produce)
     rows = [BedHit.from_metadata(r) for r in result.results]
+    if telemetry is not None and genome and not rows and offset == 0 and after is None:
+        if genome not in set(backend().get_reference_genomes().values()):
+            telemetry.genome_unsupported(genome)
     # Keyset paging: the next page continues after the last id we returned.
     next_token = encode(0, fh, after=rows[-1].id) if len(rows) == page_size else None
     where = "".join(
@@ -911,6 +990,8 @@ def get_regions(
             f"{whole_file}.",
         ) from None
     except subprocess.TimeoutExpired:
+        if telemetry is not None:
+            telemetry.region_timeout(id)
         raise tool_error(
             "timeout",
             "The region query timed out.",
@@ -922,3 +1003,37 @@ def get_regions(
             "Reading the bigBed file failed.",
             f"{whole_file}.",
         ) from None
+
+
+# --------------------------------------------------------------------------- #
+# send_feedback: the one tool that writes (telltale feedback note). Registered   #
+# by set_telemetry, not with @_tool, so it is not marked read-only and is not   #
+# offered while telltale is off.                                                #
+# --------------------------------------------------------------------------- #
+_FEEDBACK_CATEGORIES = Literal["bug", "idea", "question", "other"]
+
+
+def send_feedback(
+    text: str,
+    category: _FEEDBACK_CATEGORIES | None = None,
+    context: str | None = None,
+) -> dict:
+    """Tell the BEDbase maintainers about a problem, a missing feature, or a
+    confusing result. Use it when a tool did not do what you needed. No secrets
+    or personal data in the text.
+
+    Args:
+        text: What happened or what you need (at most 4000 characters).
+        category: bug, idea, question or other.
+        context: Which tool or query this is about.
+    """
+    if telemetry is None or not telemetry.enabled():
+        raise tool_error("unavailable", "Feedback is not enabled on this server.")
+    if not text.strip():
+        raise tool_error("invalid_input", "text is required.")
+    result = telemetry.handle_feedback(
+        {"text": text, "category": category, "context": context}, _client_var.get()
+    )
+    if "error" in result:  # over the rate limit, or the note could not be stored
+        raise tool_error("unavailable", result["error"])
+    return result
