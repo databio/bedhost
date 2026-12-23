@@ -29,6 +29,7 @@ Now, you can access the service at [http://127.0.0.1:8000](http://127.0.0.1:8000
 - Primary image: `docker build -t databio/bedhost -f Dockerfile .`
 - Dev image `docker build -t databio/bedhost:dev .`
 - Test image: `docker build -t databio/bedhost:dev -f test.Dockerfile .`
+- With UMAP: `docker build --build-arg WITH_UMAP=true -t databio/bedhost:umap .` This turns on `method=umap` for `/v1/bed/umap` once the config sets `path.umap_model`. The default image leaves UMAP out.
 
 Existing images can be found [at dockerhub](https://hub.docker.com/r/databio/bedhost).
 

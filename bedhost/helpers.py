@@ -78,7 +78,7 @@ def attach_routers(app: FastAPI) -> FastAPI:
 
 def configure(bbconf_file_path: str) -> BedBaseAgent:
     # Respect BEDHOST_INIT_ML for CI/smoke deployments that don't need the
-    # ML models (dense/sparse encoders, region2vec) loaded. Default
+    # ML models (dense/sparse encoders, region2vec, UMAP if set) loaded. Default
     # is to initialize them (unchanged behavior for production).
     init_ml_env = os.environ.get("BEDHOST_INIT_ML", "true").lower()
     init_ml = init_ml_env not in ("0", "false", "no")
