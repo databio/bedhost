@@ -4,7 +4,7 @@ import { Fragment, useState } from 'react';
 import { components } from '../../../bedbase-types';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 import { bytesToSize, formatDateShort } from '../../utils';
-import { Dropdown, OverlayTrigger, Tooltip } from 'react-bootstrap';
+import { Dropdown, OverlayTrigger } from 'react-bootstrap';
 import { RefGenomeModal } from './refgenome-modal';
 // import { EmbeddingContainer } from '../umap/embedding-container.tsx';
 // import type { EmbeddingContainerRef } from '../umap/embedding-container.tsx';
@@ -52,22 +52,6 @@ export const BedSplashHeader = (props: Props) => {
             </button>
           </h5>
         </div>
-        {!metadata?.processed && (
-          <p className='text-warning text-nowrap me-1 btn btn-outline btn-sm transparent-btn'>
-            <OverlayTrigger
-              placement='top'
-              overlay={
-                <Tooltip id='tooltip-top'>This file has not been processed by the BedBoss pipeline yet.</Tooltip>
-              }
-            >
-              <span>
-                <i className='bi bi-exclamation-triangle-fill me-1'></i>
-                Not Processed
-              </span>
-            </OverlayTrigger>
-          </p>
-        )}
-
         <div className='d-flex flex-wrap align-items-center gap-1 flex-shrink-0'>
           <a href={`/analyze?bedUrl=${record_identifier}`}>
             <button className='btn btn-outline-primary btn-sm text-nowrap'>

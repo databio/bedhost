@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from 'react';
-import axios, { AxiosInstance } from 'axios';
+import axios, { AxiosError, AxiosInstance } from 'axios';
+import { reportRequestFailed } from '../telltale';
 
 type ProviderProps = {
   children: React.ReactNode;
@@ -13,6 +14,14 @@ export const AxiosProvider = ({ children }: ProviderProps) => {
   // **all** requests should be made via this instance
   const api = axios.create({
     baseURL: import.meta.env.VITE_API_BASE,
+  });
+  // Report a call that got no answer. No telltale headers are added: they would make the browser ask
+  // api.bedbase.org for permission before every plain GET, and the server knows this site by its origin.
+  api.interceptors.response.use(undefined, (error: AxiosError) => {
+    if (!error.response && error.code !== 'ERR_CANCELED') {
+      reportRequestFailed(error.config?.method || 'get', error.config?.url || '');
+    }
+    return Promise.reject(error);
   });
 
   return (

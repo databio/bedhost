@@ -17,6 +17,7 @@ from ..const import EXAMPLE_BEDSET, MAX_LIST_LIMIT, PKG_NAME
 from ..data_models import CreateBEDsetRequest
 from ..dependencies import get_bbagent
 from ..helpers import count_requests, test_query_parameter
+from ..tt import not_found as tt_not_found
 from ..utils import zip_pep
 
 router = APIRouter(prefix="/v1/bedset", tags=["bedset"])
@@ -88,6 +89,7 @@ def get_bedset_metadata(
     try:
         return bbagent.bedset.get(bedset_id, full=full)
     except BedSetNotFoundError as _:
+        tt_not_found("bedset", bedset_id)
         raise HTTPException(status_code=404, detail="No records found")
 
 
@@ -103,6 +105,7 @@ def get_bedset_pep(
     try:
         return zip_pep(bbagent.bedset.get_bedset_pep(bedset_id))
     except BedSetNotFoundError as _:
+        tt_not_found("bedset", bedset_id)
         raise HTTPException(status_code=404, detail="No records found")
 
 
@@ -122,6 +125,7 @@ def get_bedset_plots_handler(
     try:
         return bbagent.bedset.get_plots(bedset_id)
     except BedSetNotFoundError as _:
+        tt_not_found("bedset", bedset_id)
         raise HTTPException(status_code=404, detail="No records found")
 
 
@@ -138,6 +142,7 @@ def get_bedset_stats_handler(
     try:
         return bbagent.bedset.get_statistics(bedset_id)
     except BedSetNotFoundError as _:
+        tt_not_found("bedset", bedset_id)
         raise HTTPException(status_code=404, detail="No records found")
 
 
@@ -155,6 +160,7 @@ def get_bedset_distributions(
     try:
         return bbagent.bedset.get_distributions(bedset_id)
     except BedSetNotFoundError as _:
+        tt_not_found("bedset", bedset_id)
         raise HTTPException(status_code=404, detail="No records found")
 
 

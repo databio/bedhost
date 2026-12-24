@@ -73,6 +73,9 @@ class ServiceInfoResponse(BaseModel):
     version: str
     component_versions: ComponentVersions
     embedding_models: EmbeddingModels
+    feedback: bool = Field(
+        False, description="Whether this server takes notes at POST /v1/feedback"
+    )
 
 
 class CreateBEDsetRequest(BaseModel):

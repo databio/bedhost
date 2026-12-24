@@ -29,6 +29,7 @@ from fastapi.templating import Jinja2Templates
 from qdrant_client.http.exceptions import ResponseHandlingException
 
 from . import _LOGGER
+from . import tt as tt_module
 from ._version import __version__ as bedhost_version
 from .cli import build_parser
 from .const import PKG_NAME, STATIC_PATH, USAGE_SAVE_HOURS
@@ -39,6 +40,8 @@ from .helpers import (
     init_model_usage,
     upload_usage,
 )
+from .tt import search_unavailable as tt_search_unavailable
+from .tt import tt
 from .uploads import upload_size_guard
 
 # The MCP server ships in the optional `mcp` extra. When it's installed we mount it
@@ -49,6 +52,7 @@ try:
 
     from .mcp.tools import mcp as mcp_server
     from .mcp.tools import set_backend as mcp_set_backend
+    from .mcp.tools import set_telemetry as mcp_set_telemetry
 
     _MCP_AVAILABLE = True
 except ImportError:
@@ -156,6 +160,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     if _MCP_AVAILABLE:
         _LOGGER.info("Mounting MCP server at /mcp ...")
         mcp_set_backend(app.state.bbagent)
+        mcp_set_telemetry(tt_module)
         mcp_app = mcp_server.streamable_http_app(
             # api.bedbase.org is a public host behind a TLS-terminating proxy; the
             # default DNS-rebinding Host-header guard would 421 it. Disable it here
@@ -218,6 +223,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# telltale goes in after CORS so it is the outermost middleware and sees every
+# response (including the 411/413 from upload_size_guard). It never changes one.
+tt.install(app)
 
 app.mount(
     "/static",
@@ -289,6 +298,7 @@ async def exc_handler_MissingObjectError(req: Request, exc: MissingObjectError):
 async def exc_handler_EmbeddingServerError(req: Request, exc: EmbeddingServerError):
     """An embedding server is down or rejected a request. The detail goes to the log only."""
     _LOGGER.error(f"Embedding server error on {req.url.path}: {exc}")
+    tt_search_unavailable("embedding_server_down")
     return JSONResponse(
         status_code=503, content={"detail": "Embedding service unavailable"}
     )
@@ -311,6 +321,7 @@ async def exc_handler_EmbeddingInputError(req: Request, exc: EmbeddingInputError
 async def exc_handler_vector_search_unavailable(req: Request, exc: Exception):
     """Qdrant is off, or can not be reached. The detail goes to the log only."""
     _LOGGER.error(f"Vector search unavailable on {req.url.path}: {exc}")
+    tt_search_unavailable("vector_index_down")
     return JSONResponse(
         status_code=503, content={"detail": "Vector search unavailable"}
     )

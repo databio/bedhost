@@ -34,6 +34,8 @@ from ..helpers import (
     get_openapi_version,
     test_query_parameter,
 )
+from ..tt import enabled as tt_enabled
+from ..tt import tt
 
 router = APIRouter(prefix="/v1", tags=["base"])
 
@@ -254,6 +256,7 @@ def service_info(
             region2vec=bbagent.config.config.path.region2vec,
             text2vec=bbagent.config.config.path.text2vec,
         ),
+        feedback=tt_enabled() and tt.cfg.open_intake,
     )
 
 

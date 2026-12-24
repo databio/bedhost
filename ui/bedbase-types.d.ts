@@ -1598,6 +1598,12 @@ export interface components {
       version: string;
       component_versions: components['schemas']['ComponentVersions'];
       embedding_models: components['schemas']['EmbeddingModels'];
+      /**
+       * Feedback
+       * @description Whether this server takes notes at POST /v1/feedback
+       * @default false
+       */
+      feedback: boolean;
     };
     /**
      * StandardMeta

@@ -4,6 +4,7 @@
 
 - [SKILL.md](https://bedbase.org/SKILL.md): how to search BEDbase and get BED files with the HTTP API, step by step
 - [MCP server](https://api.bedbase.org/mcp): Streamable HTTP, read-only tools to search and read BED files and BEDsets
+- [Feedback](https://api.bedbase.org/v1/feedback): `POST` JSON `{"text": "...", "category": "bug|idea|question|other"}` to tell the maintainers about a problem or a missing feature, when https://api.bedbase.org/v1/service-info says `"feedback": true`; the MCP server then has a `send_feedback` tool for the same
 - [OpenAPI schema](https://api.bedbase.org/v1/openapi.json): every HTTP endpoint
 - [Text search as JSON](https://api.bedbase.org/v1/bed/search/text?query=CTCF%20ChIP-seq%20K562&genome=hg38&limit=5): the page bedbase.org/bed/{id} has its data at https://api.bedbase.org/v1/bed/{id}/metadata?full=true
 
