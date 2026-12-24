@@ -27,8 +27,8 @@ export const useBedMetadata = (query: BedMetadataQuery) => {
   return useQuery({
     queryKey: ['bed-metadata', md5, getFull],
     queryFn: async () => {
-      // distributions: the few KB of numbers that the plots are drawn from
-      const { data } = await api.get<Response>(`/bed/${md5}/metadata?full=${getFull}&distributions=${getFull}`);
+      // The full answer has the few KB of numbers that the plots are drawn from (stats.distributions)
+      const { data } = await api.get<Response>(`/bed/${md5}/metadata?full=${getFull}`);
       return data;
     },
     enabled: enabled,
