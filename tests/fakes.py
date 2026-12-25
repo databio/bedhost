@@ -8,6 +8,7 @@ in production.
 import datetime
 
 from bbconf.exceptions import BEDFileNotFoundError, BedSetNotFoundError
+from bbconf.helpers import parse_accession
 from bbconf.models.base_models import (
     BedSnapshotListResult,
     BedSnapshotResult,
@@ -33,7 +34,7 @@ from bbconf.models.bedset_models import BedSetListResult, BedSetMetadata
 from bbconf.models.drs_models import AccessMethod, AccessURL
 
 VALID_BED_ID = "a" * 32
-GSM_WITH_HITS = "gsm1234"  # search_external_file finds 3 files for it
+GSM_WITH_HITS = "gsm1234"  # sql_search finds 3 files for it
 BIG_BEDSET_ID = "bigset"  # a BEDset with 50 members
 BIG_BEDSET_SIZE = 50
 
@@ -77,9 +78,10 @@ class _FakeBed:
         self.bigbed = False
         self.name = "A"
         self.description = "liver ATAC peaks"
-        self.external_rows = None  # set to override search_external_file's hits
+        self.external_rows = None  # set to override the files of GSM_WITH_HITS
         self.batch_calls = []  # the id lists get_batch was called with
         self.batch_missing = set()  # ids get_batch can't find
+        self.cached = False  # True: sql_search has no scan to do
 
     def get(self, identifier, full=False):
         if identifier != VALID_BED_ID:
@@ -168,17 +170,25 @@ class _FakeBed:
             return BedListSearchResult(count=0, limit=limit, offset=offset, results=[])
         return self._search_page(limit, offset)
 
-    def search_external_file(self, source, accession):
-        if (source, accession) == ("geo", GSM_WITH_HITS):
-            hits = self.external_rows or self.rows[:3]
-            rows = [
-                QdrantSearchResult(id=r.id, payload={}, score=1.0, metadata=r)
-                for r in hits
+    def sql_search(self, query, genome=None, assay=None, limit=10, offset=0):
+        hits = []
+        if parse_accession(query) == parse_accession(GSM_WITH_HITS):
+            hits = [
+                r
+                for r in self.external_rows or self.rows[:3]
+                if (not genome or r.genome_alias == genome)
+                and (not assay or r.annotation.assay == assay)
             ]
-            return BedListSearchResult(
-                count=len(rows), limit=len(rows), offset=0, results=rows
-            )
-        return BedListSearchResult(count=0, limit=10, offset=0, results=[])
+        rows = [
+            QdrantSearchResult(id=r.id, payload={}, score=1.0, metadata=r)
+            for r in hits[offset : offset + limit]
+        ]
+        return BedListSearchResult(
+            count=len(hits), limit=limit, offset=offset, results=rows
+        )
+
+    def search_is_cached(self, query, genome=None, assay=None):
+        return self.cached
 
     def get_ids_list(
         self, limit=100, offset=0, genome=None, bed_compliance=None, after=None
@@ -254,6 +264,7 @@ class FakeAgent:
         self.bed = _FakeBed(ml)
         self.bedset = _FakeBedset()
         self.snapshot = _FakeSnapshot()
+        self.cached = False  # True: the counts need no query
 
     def get_stats(self):
         return StatsReturn(bedfiles_number=5, bedsets_number=3, genomes_number=1)
@@ -263,3 +274,12 @@ class FakeAgent:
 
     def get_list_assays(self):
         return ["atac-seq", "chip-seq"]
+
+    def genomes_are_cached(self):
+        return self.cached
+
+    def assays_are_cached(self):
+        return self.cached
+
+    def stats_are_cached(self):
+        return self.cached

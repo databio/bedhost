@@ -20,19 +20,37 @@ from bbconf.exceptions import (
 )
 from cachetools import TTLCache
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+)
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from qdrant_client.http.exceptions import ResponseHandlingException
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from . import _LOGGER
 from . import tt as tt_module
 from ._version import __version__ as bedhost_version
 from .cli import build_parser
-from .const import PKG_NAME, STATIC_PATH, USAGE_SAVE_HOURS
+from .const import (
+    BULK_FILE_URL,
+    BULK_MESSAGE,
+    PKG_NAME,
+    RETRY_AFTER_SECONDS,
+    STATIC_PATH,
+    USAGE_SAVE_HOURS,
+)
+from .core import DatabaseBusy, query_was_cancelled, refusal_body
 from .helpers import (
     attach_routers,
     configure,
@@ -192,6 +210,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(
     title=PKG_NAME,
     description=(
+        f"{BULK_MESSAGE}\n\n"
         "BED file/sets statistics and image server API\n\n"
         "**HTTP methods:** Every `GET` endpoint also answers `HEAD` (identical "
         "headers, no body) for health and existence checks. HEAD operations are "
@@ -261,6 +280,22 @@ def landing_page():
     return RedirectResponse(url="v1/")
 
 
+ROBOTS_TXT = f"""\
+# Want the whole catalog? Please don't call this API once per file. One file
+# lists every BED file, with its metadata and a download address:
+# {BULK_FILE_URL}
+# Web page: https://bedbase.org/downloads
+
+User-agent: *
+Allow: /
+"""
+
+
+@app.get("/robots.txt", include_in_schema=False, response_class=PlainTextResponse)
+def robots_txt() -> str:
+    return ROBOTS_TXT
+
+
 def render_markdown(filename: str, request: Request) -> Response:
     path = os.path.join(STATIC_PATH, filename)
     try:
@@ -272,6 +307,18 @@ def render_markdown(filename: str, request: Request) -> Response:
         raise HTTPException(status_code=404, detail=f"{filename} not found")
     content = markdown.markdown(text)
     return templates.TemplateResponse(request, "page.html", {"content": content})
+
+
+@app.exception_handler(RequestValidationError)
+async def exc_handler_validation(req: Request, exc: RequestValidationError):
+    """FastAPI's own 422 body, plus the notice when the caller asked for too many rows."""
+    errors = jsonable_encoder(exc.errors())
+    too_many = any(
+        e["type"] == "less_than_equal" and e["loc"][-1] in ("limit", "offset")
+        for e in errors
+    )
+    content = refusal_body(errors) if too_many else {"detail": errors}
+    return JSONResponse(status_code=422, content=content)
 
 
 @app.exception_handler(MissingThumbnailError)
@@ -324,6 +371,49 @@ async def exc_handler_vector_search_unavailable(req: Request, exc: Exception):
     tt_search_unavailable("vector_index_down")
     return JSONResponse(
         status_code=503, content={"detail": "Vector search unavailable"}
+    )
+
+
+def _database_refusal(req: Request, code: str, detail: str) -> JSONResponse:
+    """The one answer for a request the database cannot serve now.
+
+    Always 503, never 504: Cloudflare replaces the body of a 502 or 504 with its
+    own error page, and the caller would never see the text.
+    """
+    _LOGGER.warning(f"database_refusal code={code} {req.method} {req.url.path}")
+    return JSONResponse(
+        status_code=503,
+        content={**refusal_body(detail), "code": code},
+        headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+    )
+
+
+@app.exception_handler(DatabaseBusy)
+async def exc_handler_DatabaseBusy(req: Request, exc: DatabaseBusy):
+    tt.note_error(exc)
+    return _database_refusal(
+        req,
+        "busy",
+        "BEDbase is already running as many large queries as it can. "
+        f"Try again in {RETRY_AFTER_SECONDS} seconds.",
+    )
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(PoolTimeoutError)
+async def exc_handler_database(req: Request, exc: Exception):
+    """A cancelled query, or no database. The driver's text goes to the log only."""
+    tt.note_error(getattr(exc, "orig", None) or exc)
+    if query_was_cancelled(exc):
+        return _database_refusal(
+            req,
+            "query_timeout",
+            "This query took too long and was stopped. Ask for less: add a "
+            "filter, use a smaller limit, or send fewer files.",
+        )
+    _LOGGER.error(f"Database error on {req.url.path}: {exc}")
+    return _database_refusal(
+        req, "database_unavailable", "The database is unavailable. Try again shortly."
     )
 
 

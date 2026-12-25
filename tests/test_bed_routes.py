@@ -42,7 +42,9 @@ def test_ml_disabled_neighbours_and_embedding_return_503(route, unset):
         if unset == "missing"
         else SimpleNamespace(qdrant_file_backend=None)
     )
-    agent = SimpleNamespace(bed=MagicMock(), config=config)
+    agent = SimpleNamespace(
+        bed=MagicMock(), config=config, genomes_are_cached=lambda: True
+    )
     res = _client(agent).get(route)
     assert res.status_code == 503, res.text
     assert not agent.bed.get_neighbours.called
@@ -65,7 +67,9 @@ def test_qdrant_not_initialized_maps_to_503(main_app, route):
     bed.get_neighbours.side_effect = err
     bed.get_embedding.side_effect = err
     agent = SimpleNamespace(
-        bed=bed, config=SimpleNamespace(qdrant_file_backend=object())
+        bed=bed,
+        config=SimpleNamespace(qdrant_file_backend=object()),
+        genomes_are_cached=lambda: True,
     )
     main_app.dependency_overrides[get_bbagent] = lambda: agent
     res = TestClient(main_app).get(route)
@@ -77,7 +81,11 @@ def test_qdrant_unreachable_text_search_is_503(main_app):
     """A Qdrant connection error becomes a 503 that does not leak the host."""
     bed = MagicMock()
     bed.hybrid_search.side_effect = ResponseHandlingException(OSError("secret-host"))
-    agent = SimpleNamespace(bed=bed, config=SimpleNamespace(dense_encoder=object()))
+    agent = SimpleNamespace(
+        bed=bed,
+        config=SimpleNamespace(dense_encoder=object()),
+        genomes_are_cached=lambda: True,
+    )
     main_app.dependency_overrides[get_bbagent] = lambda: agent
     res = TestClient(main_app).get("/v1/bed/search/text?query=liver&test_request=true")
     assert res.status_code == 503, res.text

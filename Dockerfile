@@ -36,6 +36,8 @@ RUN python -m compileall -q /app/bedhost
 
 # Unprivileged runtime user. /app and site-packages stay root-owned (read-only to the app).
 RUN useradd --system --uid 10001 --user-group --create-home --home-dir /home/bedhost --shell /usr/sbin/nologin bedhost
+# telltale's SQLite file; production mounts a volume here (deployment/task_defs/port81.json)
+RUN install -d -o bedhost -g bedhost /var/lib/telltale
 # NUMBA_CACHE_DIR: a UMAP model (WITH_UMAP=true) compiles numba code on first use
 ENV HOME=/home/bedhost \
     NUMBA_CACHE_DIR=/home/bedhost/.cache/numba \

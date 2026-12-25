@@ -21,6 +21,7 @@ const CRAWLER_USER_AGENTS = [
 const API_BASE = 'https://api.bedbase.org/v1';
 const SITE_URL = 'https://bedbase.org';
 const SITE_NAME = 'BEDbase';
+const BULK_FILE_URL = 'https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz';
 
 // Open Graph image dimensions (the universal 1.91:1 standard)
 const OG_W = 1200;
@@ -488,6 +489,7 @@ function buildOgHtml(meta: {
 </head>
 <body>
   <p>Redirecting to <a href="${url}">${title}</a></p>
+  <p>Need many records? One file lists every BED file, with its metadata and a download address, updated monthly: <a href="${BULK_FILE_URL}">${BULK_FILE_URL}</a> (web page: <a href="${SITE_URL}/downloads">${SITE_URL}/downloads</a>).</p>
 </body>
 </html>`;
 }

@@ -16,6 +16,7 @@
     />
     <link rel="canonical" href="https://bedbase.org/" />
     <link rel="alternate" type="text/markdown" href="/llms.txt" title="BEDbase for AI agents" />
+    <link rel="alternate" type="application/gzip" href="https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz" title="Bulk download: one file that lists every BED file, with its metadata and a download address" />
 
     <!-- Ubuntu: matches the BEDbase logo wordmark -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -71,6 +72,14 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <p>
+        This page needs JavaScript. If you want many BED files, please don't crawl these pages:
+        one file lists them all, with their metadata and a download address, updated monthly:
+        <a href="https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz">https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz</a>.
+        Web page: <a href="https://bedbase.org/downloads">bedbase.org/downloads</a>. Guide for AI agents: <a href="https://bedbase.org/llms.txt">bedbase.org/llms.txt</a>.
+      </p>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

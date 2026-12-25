@@ -17,6 +17,9 @@ database:
   password: $POSTGRES_PASSWORD
   user: $POSTGRES_USER
   database: bedbase
+  # Postgres cancels a query after this long. HEAVY_WAIT_SECONDS (bedhost/const.py)
+  # plus this must stay well under nginx's 60 s.
+  statement_timeout_seconds: 20
 qdrant:
   host: $QDRANT_HOST
   port: 6333

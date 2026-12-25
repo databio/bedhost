@@ -1,12 +1,16 @@
+import asyncio
 import threading
+from collections.abc import AsyncIterator, Callable
 from statistics import StatisticsError
 
 from bbconf.bbagent import BedBaseAgent
 from bbconf.models.base_models import BinValues, FileStats, GEOStatistics
 from bedboss.refgenome_validator.main import ReferenceValidator
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
+from fastapi.params import Depends as DependsParam
 
 from . import _LOGGER
+from .core import heavy_slot
 
 
 def get_bbagent(request: Request) -> BedBaseAgent:
@@ -15,6 +19,56 @@ def get_bbagent(request: Request) -> BedBaseAgent:
 
 # def get_usage_data(request: Request) -> UsageModel:
 #     return request.app.state.usage_data
+
+
+async def _client_gone(request: Request) -> bool:
+    """Whether the caller has hung up.
+
+    Not ``request.is_disconnected()``: behind an ``app.middleware("http")``
+    function (upload_size_guard) it always answers False. The caller's (empty)
+    body comes first, then the disconnect, so read until one or the other.
+    """
+
+    async def until_disconnect():
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+
+    try:
+        await asyncio.wait_for(until_disconnect(), 0.02)
+    except asyncio.TimeoutError:
+        return False
+    return True
+
+
+def heavy(
+    is_cached: Callable[[Request, BedBaseAgent], bool] | None = None,
+) -> DependsParam:
+    """For routes that scan the database: ``dependencies=[heavy()]``.
+
+    The request holds a slot (see ``core.heavy_slot``) until the handler's thread
+    is done, even if the caller hangs up: the query is still running then, and a
+    caller who resends has to wait like everyone else.
+
+    Args:
+        is_cached: Says that the answer is in memory, so the request needs no slot
+            and never waits behind a slow query. It runs on the event loop: it must
+            not wait for a lock or the database.
+    """
+
+    async def slot(
+        request: Request, bbagent: BedBaseAgent = Depends(get_bbagent)
+    ) -> AsyncIterator[None]:
+        if is_cached is not None and is_cached(request, bbagent):
+            yield
+            return
+        async with heavy_slot() as waited:
+            if waited and await _client_gone(request):
+                raise HTTPException(status_code=499, detail="Client closed the request")
+            yield
+
+    # scope="function" gives the slot back when the answer is built, not when a
+    # slow client has finished downloading it.
+    return Depends(slot, scope="function")
 
 
 _REF_VALIDATOR_LOCK = threading.Lock()

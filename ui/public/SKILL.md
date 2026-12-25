@@ -32,6 +32,37 @@ An MCP server with the same read-only abilities is at
 `https://api.bedbase.org/mcp` (Streamable HTTP). If your client supports MCP,
 connecting it is easier than calling the API by hand.
 
+## If you need the whole catalog
+
+Do not loop over ids or pages. One file lists every BED file, with its metadata
+and a download address (`bed_url`). It is gzipped TSV, about 70 MB, and updated
+monthly. For example, this finds every ATAC-seq file for the fly genome dm6:
+
+```python
+import io, pandas as pd, requests
+
+url = "https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz"
+beds = pd.read_csv(
+    io.BytesIO(requests.get(url).content),
+    sep="\t",
+    compression="gzip",
+    low_memory=False,
+)
+hits = beds[(beds.genome_alias == "dm6") & (beds.assay == "ATAC-seq")]
+print(len(hits), "files, for example", hits.bed_url.iloc[0])
+```
+
+The same without pandas:
+
+```bash
+curl -s https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz | gunzip | awk -F'\t' '
+  NR==1 {for (i=1; i<=NF; i++) c[$i]=i; next}
+  $c["genome_alias"]=="dm6" && $c["assay"]=="ATAC-seq" {print $c["bed_url"]}'
+```
+
+BEDsets, statistics and embeddings are in files next to it: see
+https://docs.bedbase.org/bedbase/bulk-metadata-exports/
+
 ---
 
 ## Step 1: find BED files
@@ -53,6 +84,7 @@ The response is `{"count", "limit", "offset", "results": [...]}`. Each result
 has `id`, `score`, and `metadata` (name, description, genome, and an
 `annotation` block with assay, cell line, tissue, target, treatment, and
 species). Search is semantic, so check `metadata` to confirm each hit fits.
+When an answer has a `notice`, read it: it points to a better way.
 
 ### By a BED file you have
 
@@ -75,9 +107,8 @@ curl -s "$API/bed/{id}/neighbours?limit=5"
 curl -s "$API/bed/list?genome=hg38&limit=20"
 ```
 
-Pages through every BED file. For the next page, pass the last `id` of this
-page as `after` (`offset` works too, but only up to 10000). For the whole
-catalog, download a bulk export instead (see `$API/exports` below).
+For the next page, pass the last `id` of this page as `after` (`offset` works
+too, but only up to 10000). For the whole catalog, use the bulk download above.
 
 ## Step 2: read a BED file
 
@@ -132,7 +163,7 @@ same files are also on S3 (the `s3` access method).
 | Counts of BED files, BEDsets, and genomes | `GET $API/stats` |
 | Valid genome names | `GET $API/genomes` |
 | Valid assay names | `GET $API/assays` |
-| Bulk metadata exports (Parquet) for offline analysis | `GET $API/exports` |
+| Dated files of each month: metadata, BEDsets, statistics, genome fit, embeddings | `GET $API/exports` |
 | Every endpoint | `GET $API/openapi.json` (or browse `$API/docs`) |
 
 ## Tips

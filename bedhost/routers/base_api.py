@@ -28,7 +28,7 @@ from ..data_models import (
     ServiceInfoResponse,
     Type,
 )
-from ..dependencies import fetch_detailed_stats, get_bbagent
+from ..dependencies import fetch_detailed_stats, get_bbagent, heavy
 from ..helpers import (
     count_requests,
     get_openapi_version,
@@ -62,6 +62,7 @@ def readiness(bbagent: BedBaseAgent = Depends(get_bbagent)):
 
 @router.get(
     "/stats",
+    dependencies=[heavy(lambda _, bbagent: bbagent.stats_are_cached())],
     summary="Get summary statistics for BEDbase platform",
     response_model=StatsReturn,
 )
@@ -74,8 +75,15 @@ def get_bedbase_db_stats(
     return bbagent.get_stats()
 
 
+def _stats_are_cached(request: Request, _: BedBaseAgent) -> bool:
+    concise = request.query_params.get("concise", "").lower()
+    concise = concise in ("true", "t", "yes", "y", "on", "1")  # as FastAPI reads it
+    return concise in request.app.state.detailed_stats
+
+
 @router.get(
     "/detailed-stats",
+    dependencies=[heavy(_stats_are_cached)],
     summary="Get detailed statistics for BEDbase platform, including number of files for each genome",
     response_model=FileStats,
 )
@@ -92,6 +100,7 @@ def get_detailed_stats(
 
 @router.get(
     "/detailed-usage",
+    dependencies=[heavy()],
     summary="Get detailed usage statistics for BEDbase platform",
     response_model=UsageStats,
 )
@@ -106,6 +115,7 @@ def get_detailed_usage(
 
 @router.get(
     "/genomes",
+    dependencies=[heavy(lambda _, bbagent: bbagent.genomes_are_cached())],
     summary="Get available genomes",
     response_model=BaseListResponse,
 )
@@ -126,6 +136,7 @@ def get_genomes_list(
 
 @router.get(
     "/assays",
+    dependencies=[heavy(lambda _, bbagent: bbagent.assays_are_cached())],
     summary="Get available assays",
     response_model=BaseListResponse,
 )
@@ -161,10 +172,8 @@ def get_bed_exports(
 ) -> BedSnapshotListResult:
     """
     Return the index of bulk metadata export artifacts published to S3, newest
-    first. ``file_path`` is rewritten to the absolute HTTPS CDN URL. Consumers
-    should resolve the current snapshot through this endpoint rather than
-    constructing or hardcoding a filename, since artifacts are dated and
-    immutable.
+    first. ``file_path`` is rewritten to the absolute HTTPS CDN URL. Each file is
+    dated and never changes, so a result made from it can be cited and repeated.
 
     Declared ``def`` (not ``async def``) so the blocking database query runs in a
     threadpool instead of stalling the event loop.

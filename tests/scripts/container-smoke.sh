@@ -31,6 +31,7 @@ check "CMD serves on port 8000" \
     sh -c "docker inspect -f '{{json .Config.Cmd}}' '$IMAGE' | grep -q '\"8000\"'"
 check "cache and temp dirs are writable" run sh -c \
     'mkdir -p "$HOME/.cache" && touch "$HOME/.cache/w" /tmp/w'
+check "telltale folder is writable" run sh -c 'touch /var/lib/telltale/w'
 check "app code is read-only" run sh -c '! touch /app/bedhost/w'
 check "app module imports" run python -c "import bedhost.main"
 check "MCP server is installed (/mcp mounts)" run python -c "import bedhost.main as m, sys; sys.exit(not m._MCP_AVAILABLE)"

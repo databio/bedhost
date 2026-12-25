@@ -4,6 +4,7 @@ import { useBedGenomeStats } from '../queries/useBedGenomeStats';
 import { Layout } from '../components/layout';
 import { BedSplashHeader } from '../components/bed-splash-components/header';
 import { CardSkeleton } from '../components/skeletons/card-skeleton';
+import { BulkDownloadNote } from '../components/common/bulk-download-note';
 import { ErrorPage } from '../components/common/error-page';
 import { Plots } from '../components/bed-splash-components/plots';
 import { AxiosError } from 'axios';
@@ -231,6 +232,7 @@ export const BedSplash = () => {
               ) : null}
             </div>
           </div>
+          <BulkDownloadNote />
           <div className='row mt-1 mb-3 g-2'>
             <div className='col-12 col-xl-6 d-flex flex-column'>
               <h4 className='fw-bold'>Summary</h4>

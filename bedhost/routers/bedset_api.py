@@ -12,10 +12,19 @@ from bbconf.models.bedset_models import (
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pephubclient.helpers import is_registry_path, unwrap_registry_path
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
-from ..const import EXAMPLE_BEDSET, MAX_LIST_LIMIT, PKG_NAME
+from ..const import (
+    BEDSET_SUMMARY_SECONDS,
+    BULK_DOCS_URL,
+    EXAMPLE_BEDSET,
+    MAX_LIST_LIMIT,
+    PKG_NAME,
+)
+from ..core import page_notice
 from ..data_models import CreateBEDsetRequest
-from ..dependencies import get_bbagent
+from ..dependencies import get_bbagent, heavy
 from ..helpers import count_requests, test_query_parameter
 from ..tt import not_found as tt_not_found
 from ..utils import zip_pep
@@ -45,6 +54,12 @@ def get_example_bedset_record(
     summary="Paged list of all BEDset records",
     tags=["search"],
     response_model=BedSetListResult,
+    description=f"""\
+List BEDsets, with an optional search, ordered by id.
+
+**Want all of them? Do not page through this.** One file lists every BEDset, and
+another says which BED files are in each: {BULK_DOCS_URL}
+""",
 )
 @count_requests(event="bedset_search")
 def list_bedsets(
@@ -60,14 +75,10 @@ def list_bedsets(
     test_request: bool = test_query_parameter,
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedSetListResult:
-    """
-    To enumerate everything, download the monthly Parquet snapshot from
-    `/v1/exports` (the `bedsets` file).
-
-    Returns a list of BEDset records in the database with optional filters and
-    search. Results are ordered by id, so paging with `offset` is stable.
-    """
-    return bbagent.bedset.get_ids_list(query=query, limit=limit, offset=offset)
+    result = bbagent.bedset.get_ids_list(query=query, limit=limit, offset=offset)
+    if result.results:  # the text for an empty page is about BED files
+        result.notice = page_notice(len(result.results), offset)
+    return result
 
 
 @router.get(
@@ -247,24 +258,21 @@ def get_trackDb_file_bedset(
     return Response(trackDb_txt, media_type="text/plain")
 
 
-@router.post(
-    "/create",
-    description="Create a new bedset by providing registry path to the PEPhub project",
-)
-def create_bedset(
+def _requested_project(
     bedset: CreateBEDsetRequest,
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ):
-    """
-    Create a new bedset
+    """The PEPhub project to make a BEDset of, if the caller may and it is new.
+
+    A dependency, so that it is done before the route takes a slot: PEPhub can be
+    slow to answer, and the slot is for the database.
     """
     # Validate the PEPhub project string
     if not is_registry_path(bedset.registry_path):
         raise HTTPException(status_code=406, detail="Invalid registry path")
 
-    project_reg_path = unwrap_registry_path(bedset.registry_path)
-
-    if project_reg_path.namespace not in ["databio", "bedbase", "pepkit"]:
+    namespace = unwrap_registry_path(bedset.registry_path).namespace
+    if namespace not in ["databio", "bedbase", "pepkit"]:
         raise HTTPException(status_code=403, detail="User is not in admin list")
 
     try:
@@ -274,16 +282,37 @@ def create_bedset(
             status_code=404, detail=f"Project: '{bedset.registry_path}' not found"
         )
 
-    bedfiles_list = [
-        bedfile_id.get("record_identifier") or bedfile_id.sample_name
-        for bedfile_id in project.samples
-    ]
-
     if bbagent.bedset.exists(identifier=project.name):
         raise HTTPException(
             status_code=409,
             detail=f"BEDset with identifier {project.name} already exists",
         )
+    return project, namespace
+
+
+@router.post(
+    "/create",
+    description=f"""\
+Create a new bedset by providing registry path to the PEPhub project
+
+The summary takes longer for a larger BEDset. If one of its queries needs more than
+{BEDSET_SUMMARY_SECONDS} seconds (many thousand files), the answer is a 503 and nothing is saved. Use
+`bedboss make-bedset` for such a BEDset.
+""",
+)
+def create_bedset(
+    requested=Depends(_requested_project),
+    _slot: None = heavy(),
+    bbagent: BedBaseAgent = Depends(get_bbagent),
+):
+    """
+    Create a new bedset
+    """
+    project, namespace = requested
+    bedfiles_list = [
+        bedfile_id.get("record_identifier") or bedfile_id.sample_name
+        for bedfile_id in project.samples
+    ]
 
     try:
         bbagent.bedset.create(
@@ -294,11 +323,14 @@ def create_bedset(
             description=project.description,
             annotation={
                 "source": project.config.get("source", ""),
-                "author": project.config.get("author", project_reg_path.namespace),
+                "author": project.config.get("author", namespace),
             },
             no_fail=False,
             overwrite=False,
+            summary_seconds=BEDSET_SUMMARY_SECONDS,
         )
+    except (OperationalError, PoolTimeoutError):
+        raise  # answered like every database error (main.py)
     except Exception as err:
         raise HTTPException(
             status_code=400, detail=f"Unable to create bedset. Error: {err}"

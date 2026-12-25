@@ -31,12 +31,12 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Bio-Informatics",
 ]
 dependencies = [
-    "bbconf>=0.19.0",
+    "bbconf>=0.20.0",
     # imported directly (bedhost/routers/base_api.py, bedhost/main.py, bedhost/mcp/tools.py).
-    # Plain geniml, no extras, so torch stays out. Bounds match bbconf 0.19.0.
+    # Plain geniml, no extras, so torch stays out. Bounds match bbconf 0.20.0.
     "geniml>=0.9.0",
     "qdrant-client>=1.16.1",
-    "fastapi>=0.103.0",
+    "fastapi>=0.121.0",
     "logmuse>=0.3.1",
     "markdown",
     "numpy",
@@ -65,11 +65,11 @@ bedhost-mcp = "bedhost.mcp.stdio:main"
 mcp = ["mcp[cli]>=2.2.0"]
 # run the embedding models in-process instead of calling embedding servers
 local = [
-    "bbconf[local]>=0.19.0",
+    "bbconf[local]>=0.20.0",
 ]
 # method=umap on /v1/bed/umap: run a UMAP model in-process (also set path.umap_model)
 umap = [
-    "bbconf[umap]>=0.19.0",
+    "bbconf[umap]>=0.20.0",
 ]
 test = [
     "pytest",

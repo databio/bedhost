@@ -18,10 +18,10 @@ import random
 import re
 
 from bbconf.exceptions import (
-    BedBaseConfError,
     BEDFileNotFoundError,
     BedSetNotFoundError,
 )
+from bbconf.helpers import parse_accession
 from bbconf.models.base_models import (
     BedSnapshotListResult,
     BedSnapshotResult,
@@ -1083,19 +1083,24 @@ class _Bed:
             count=len(self.a.records), limit=limit, offset=offset, results=rows
         )
 
-    def search_external_file(self, source, accession):
-        if source not in ("geo", "encode"):
-            raise BedBaseConfError(f"Source {source} is not supported.")
-        tag = f"{source}:{accession}"
-        experiment = accession.upper().startswith(("GSE", "ENCSR"))
-        field = "global_experiment_id" if experiment else "global_sample_id"
-        rows = [
-            QdrantSearchResult(id=r.id, score=1, payload={}, metadata=self.get(r.id))
+    def sql_search(self, query, genome=None, assay=None, limit=10, offset=0):
+        accession = parse_accession(query)  # the only query bedhost.core sends here
+        field = (
+            "global_experiment_id" if accession.is_experiment else "global_sample_id"
+        )
+        hits = sorted(
+            r.id
             for r in self.a.records
-            if tag in (r.spec["ann"].get(field) or [])
+            if accession.stored in (r.spec["ann"].get(field) or [])
+            and (not genome or r.spec["genome"] == genome)
+            and (not assay or r.spec["ann"].get("assay") == assay)
+        )
+        rows = [
+            QdrantSearchResult(id=i, score=1, payload={}, metadata=self.get(i))
+            for i in hits[offset : offset + limit]
         ]
         return BedListSearchResult(
-            count=len(rows), limit=len(rows), offset=0, results=rows
+            count=len(hits), limit=limit, offset=offset, results=rows
         )
 
     def get_ids_list(
@@ -1286,6 +1291,11 @@ class FixtureAgent:
             a = r.spec["ann"].get("assay")
             counts[a] = counts.get(a, 0) + 1
         return sorted(counts, key=lambda a: -counts[a])
+
+    def genomes_are_cached(self):
+        return True
+
+    assays_are_cached = stats_are_cached = genomes_are_cached
 
     def vars(self) -> dict:
         """Ids of the planted records and BEDsets, for the task file."""

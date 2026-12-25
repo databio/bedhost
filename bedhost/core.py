@@ -6,18 +6,32 @@ The MCP package imports this module, and the MCP package has to work without
 the web stack installed (tests/mcp/test_layering.py checks both rules).
 """
 
+import asyncio
 import logging
 import subprocess
 import tempfile
 import threading
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
 
 from bbconf.exceptions import BEDFileNotFoundError
+from bbconf.helpers import parse_accession
+from bbconf.models.base_models import Notice
 from bbconf.models.bed_models import BedListSearchResult, QdrantSearchResult
 from pydantic import BaseModel
 
-from .const import EXPORTS_URL_BASE, PKG_NAME
+from .const import (
+    BULK_FILE_URL,
+    BULK_MESSAGE,
+    BULK_NOTICE_ROWS,
+    EXPORTS_URL_BASE,
+    HEAVY_SLOTS,
+    HEAVY_WAIT_SECONDS,
+    NO_MATCH_MESSAGE,
+    PKG_NAME,
+)
 
 _LOGGER = logging.getLogger(PKG_NAME)
 
@@ -27,6 +41,85 @@ class BaseListResponse(BaseModel):
     limit: int
     offset: int
     results: list
+
+
+# --------------------------------------------------------------------------- #
+# Pointing heavy callers to the ready-made file                                 #
+# --------------------------------------------------------------------------- #
+BULK_NOTICE = Notice(message=BULK_MESSAGE, url=BULK_FILE_URL)
+NO_MATCH_NOTICE = Notice(message=NO_MATCH_MESSAGE, url=BULK_FILE_URL)
+
+
+def page_notice(
+    rows: int, offset: int, after: str | None = None, cut_off: bool = False
+) -> Notice | None:
+    """The notice for one page of BED files, or None for ordinary use.
+
+    Args:
+        rows: Rows on the page.
+        offset: Rows skipped before the page.
+        after: The id the page starts after, if the caller pages by id.
+        cut_off: More files match than can be paged through.
+    """
+    if after is not None or cut_off or offset + rows > BULK_NOTICE_ROWS:
+        return BULK_NOTICE
+    if rows == 0 and offset == 0:
+        return NO_MATCH_NOTICE
+    return None
+
+
+def refusal_body(detail: str | list) -> dict:
+    """The JSON body of a refusal that should point to the ready-made file.
+
+    Some clients show only `detail` on an error, so a text detail names the file
+    too. FastAPI's own 422 detail is a list and stays as it is.
+    """
+    if isinstance(detail, str):
+        detail = f"{detail} The whole list is a ready-made file: {BULK_FILE_URL}"
+    return {"detail": detail, "notice": BULK_NOTICE.model_dump()}
+
+
+# --------------------------------------------------------------------------- #
+# Heavy database queries: a few at a time                                       #
+# --------------------------------------------------------------------------- #
+class DatabaseBusy(Exception):
+    """Every heavy slot stayed taken for the whole wait."""
+
+
+# (event loop, semaphore). A semaphore belongs to one loop; the server has one,
+# the tests have many.
+_heavy: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+
+
+@asynccontextmanager
+async def heavy_slot() -> AsyncIterator[bool]:
+    """Hold one of ``const.HEAVY_SLOTS`` while a database scan runs.
+
+    Waiting happens on the event loop, so it takes no worker thread and no
+    database connection. Yields whether the caller had to wait.
+
+    Raises:
+        DatabaseBusy: No slot came free within ``const.HEAVY_WAIT_SECONDS``.
+    """
+    global _heavy
+    loop = asyncio.get_running_loop()
+    if _heavy is None or _heavy[0] is not loop:
+        _heavy = (loop, asyncio.Semaphore(HEAVY_SLOTS))
+    slots = _heavy[1]
+    waited = slots.locked()
+    try:
+        await asyncio.wait_for(slots.acquire(), HEAVY_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        raise DatabaseBusy from None
+    try:
+        yield waited
+    finally:
+        slots.release()
+
+
+def query_was_cancelled(exc: Exception) -> bool:
+    """True if Postgres stopped the statement (time limit; SQLSTATE 57014)."""
+    return getattr(getattr(exc, "orig", None), "sqlstate", None) == "57014"
 
 
 # --------------------------------------------------------------------------- #
@@ -136,25 +229,9 @@ class MLUnavailable(Exception):
 class BedSearchOutcome:
     kind: SearchKind
     result: BedListSearchResult
-    # ACCESSION only: files the accession matched that the genome/assay filters
-    # removed. Lets callers explain an empty page.
+    # ACCESSION only, and only when the genome/assay filters removed every file:
+    # how many files the accession has. Lets callers explain an empty page.
     filtered_out: int = 0
-
-
-_ACCESSION_PREFIXES = ("gsm", "gse", "encff", "encsr", "geo:", "encode:")
-
-
-def _parse_accession(query: str) -> tuple[str, str] | None:
-    """Return ``(source, accession)`` for a GEO/ENCODE accession, else None."""
-    low = query.replace(" ", "").lower()
-    if not low.startswith(_ACCESSION_PREFIXES):
-        return None
-    acc = low.replace("geo:", "").replace("encode:", "")
-    if acc.startswith(("gsm", "gse")):
-        return "geo", acc
-    if acc.startswith(("encff", "encsr")):
-        return "encode", acc.upper()
-    return None
 
 
 def _exact_id_result(agent, bed_id: str, limit: int, offset: int):
@@ -199,21 +276,6 @@ def _exact_id_result(agent, bed_id: str, limit: int, offset: int):
     return result(max(neighbours.count, 1), first + rows)
 
 
-def _matches_filters(row, genome: str | None, assay: str | None) -> bool:
-    """True if a search row passes the genome/assay filters.
-
-    Same exact-match rule hybrid_search applies (genome_alias, annotation.assay).
-    """
-    meta = row.metadata
-    if meta is None:
-        return False
-    if genome and meta.genome_alias != genome:
-        return False
-    if assay and (meta.annotation is None or meta.annotation.assay != assay):
-        return False
-    return True
-
-
 def search_bed(
     agent,
     query: str,
@@ -230,8 +292,9 @@ def search_bed(
     Args:
         agent: The bbconf BedBaseAgent.
         query: Free text, a GEO/ENCODE accession, or a 32-character BED id.
-        genome: Genome filter (e.g. "hg38") for accession and semantic search.
-            Ignored when query is a BED id: that file is always returned.
+        genome: Genome filter (e.g. "hg38") for accession and semantic search,
+            in upper or lower case. Ignored when query is a BED id: that file is
+            always returned.
         assay: Assay filter (e.g. "ATAC-seq") for accession and semantic
             search. Ignored when query is a BED id.
         limit: Rows to return.
@@ -240,34 +303,27 @@ def search_bed(
     Raises:
         MLUnavailable: If the query needs semantic search and ML is off.
     """
+    genome = genome.lower() if genome else None  # stored in lower case
     spaceless = query.replace(" ", "")
     if len(spaceless) == 32 and spaceless == query:
         result = _exact_id_result(agent, query, limit, offset)
         if result is not None:
             return BedSearchOutcome(SearchKind.EXACT_ID, result)
 
-    if parsed := _parse_accession(query):
-        source, accession = parsed
-        _LOGGER.info(f"Searching for {source} accession {accession}")
-        found = agent.bed.search_external_file(source=source, accession=accession)
-        if found.count:
-            # A GEO series or ENCODE experiment can hold files from several
-            # genomes and assays. If the filters remove them all, the answer is
-            # still "this accession, nothing matching": semantic search on an
-            # accession string would only return noise.
-            kept = [
-                r for r in found.results or [] if _matches_filters(r, genome, assay)
-            ]
-            return BedSearchOutcome(
-                SearchKind.ACCESSION,
-                BedListSearchResult(
-                    count=len(kept),
-                    limit=limit,
-                    offset=offset,
-                    results=kept[offset : offset + limit],
-                ),
-                filtered_out=len(found.results or []) - len(kept),
-            )
+    if parse_accession(query):
+        _LOGGER.info(f"Searching for accession {query}")
+        found = agent.bed.sql_search(
+            query, genome=genome, assay=assay, limit=limit, offset=offset
+        )
+        # A GEO series or ENCODE experiment can hold files from several genomes
+        # and assays. If the filters remove them all, the answer is still "this
+        # accession, nothing matching": semantic search on an accession string
+        # would only return noise.
+        filtered_out = 0
+        if not found.count and (genome or assay):
+            filtered_out = agent.bed.sql_search(query, limit=1).count
+        if found.count or filtered_out:
+            return BedSearchOutcome(SearchKind.ACCESSION, found, filtered_out)
 
     if getattr(agent.config, "dense_encoder", None) is None:
         raise MLUnavailable("Text search unavailable (ML models disabled)")

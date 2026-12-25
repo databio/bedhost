@@ -375,6 +375,23 @@ def create_router(
         one_of("status", status, GROUP_STATUS), one_of("kind", kind, KINDS)
         return checked(store.groups.list, since, status, kind, app=app, **page)
 
+    @r.get("/events", dependencies=R)
+    def events(
+        app: str = Depends(app_of),
+        since: str = Depends(since_of),
+        until: str | None = None,
+        page: dict = Depends(paging),
+        kind: str | None = None,
+    ):
+        one_of("kind", kind, KINDS)
+        try:
+            end = norm_ts(until) if until else None
+        except (ValueError, TypeError):
+            raise HTTPException(422, "until must be an ISO timestamp")
+        if end and since > end:  # an empty answer would look like a quiet window
+            raise HTTPException(400, "since must not be after until")
+        return checked(store.events, since, end, kind, app=app, **page)
+
     @r.get("/groups/{fingerprint}", dependencies=R)
     def group(fingerprint: str, app: str = Depends(app_of)):
         g = found(store.groups.get(fingerprint, app=app), "group")

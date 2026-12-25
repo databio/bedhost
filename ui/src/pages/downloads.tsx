@@ -1,29 +1,45 @@
 import { Fragment, useState } from 'react';
-import { AxiosError } from 'axios';
 import { Card, Col, OverlayTrigger, Row, Table, Tooltip } from 'react-bootstrap';
 import { useCopyToClipboard } from '@uidotdev/usehooks';
 
 import { Layout } from '../components/layout';
-import { ErrorPage } from '../components/common/error-page';
 import { CardSkeleton } from '../components/skeletons/card-skeleton';
 import { useExports } from '../queries/useExports';
 import type { BedSnapshotFileType, BedSnapshotResult } from '../queries/useExports';
 import { bytesToSize, formatDateShort, formatNumberWithCommas } from '../utils';
 
-// human-readable labels for each export file type
+// human-readable labels for each export file type, in the order the page lists them
 const FILE_TYPE_LABELS: Record<BedSnapshotFileType, string> = {
   metadata: 'Metadata',
+  metadata_tsv: 'Metadata (TSV)',
   bedsets: 'BED sets',
   bedset_membership: 'BED set membership',
+  stats: 'Statistics',
+  genomes: 'Reference genomes',
+  embeddings: 'Embeddings',
   manifest: 'Manifest',
 };
+
+const DOCS_URL = 'https://docs.bedbase.org/bedbase/bulk-metadata-exports/';
+
+// The monthly export replaces these files, so the addresses never change.
+const LATEST_URL = 'https://data2.bedbase.org/snapshot/latest/';
+const LATEST_PARQUET = `${LATEST_URL}bedbase_metadata.parquet`;
 
 const fileTypeLabel = (fileType: string) => FILE_TYPE_LABELS[fileType as BedSnapshotFileType] || fileType;
 
 const fileName = (filePath: string) => filePath.split('/').pop() || filePath;
 
-// group export files by their snapshot date and hour, preserving the
-// newest-first order the API returns.
+const FILE_TYPE_ORDER = Object.keys(FILE_TYPE_LABELS);
+
+// a file type this page does not know yet goes last
+const fileTypeRank = (fileType: string) => {
+  const rank = FILE_TYPE_ORDER.indexOf(fileType);
+  return rank === -1 ? FILE_TYPE_ORDER.length : rank;
+};
+
+// group export files by their snapshot date and hour. Snapshots stay in the
+// newest-first order the API returns; the metadata file comes first in each.
 type SnapshotGroup = {
   key: string;
   label: string;
@@ -59,6 +75,7 @@ const groupBySnapshot = (results: BedSnapshotResult[]): SnapshotGroup[] => {
       groups.push({ key, label: snapshotLabel(file.creation_date), files: [file] });
     }
   }
+  groups.forEach((group) => group.files.sort((a, b) => fileTypeRank(a.file_type) - fileTypeRank(b.file_type)));
   return groups;
 };
 
@@ -93,16 +110,15 @@ const ChecksumCell = (props: { checksum: string | null }) => {
 };
 
 // copyable DuckDB one-liner for the newest metadata export
-const DuckDBSnippet = (props: { metadataPath: string }) => {
-  const { metadataPath } = props;
+const DuckDBSnippet = () => {
   const [, copyToClipboard] = useCopyToClipboard();
   const [copied, setCopied] = useState(false);
 
-  const query = `SELECT * FROM read_parquet('${metadataPath}') WHERE assay = 'ChIP-seq' AND genome_alias = 'hg38';`;
+  const query = `SELECT * FROM read_parquet('${LATEST_PARQUET}') WHERE assay = 'ChIP-seq' AND genome_alias = 'hg38';`;
 
   return (
     <div className='border border-2 border-dark p-2 rounded w-100 position-relative'>
-      <pre className='mb-0 text-wrap text-break'>
+      <pre className='mb-0 me-5 pe-4 text-wrap text-break'>
         <code>{query}</code>
       </pre>
       <div className='position-absolute top-0 end-0 me-2 mt-2'>
@@ -124,31 +140,7 @@ const DuckDBSnippet = (props: { metadataPath: string }) => {
 export const Downloads = () => {
   const { data, isLoading, error } = useExports();
 
-  if (isLoading) {
-    return (
-      <Layout title='BEDbase | Downloads' footer fullHeight>
-        <div className='my-3'>
-          <div className='mb-3'>
-            <CardSkeleton height='120px' />
-          </div>
-          <div className='mb-3'>
-            <CardSkeleton height='300px' />
-          </div>
-          <div className='mb-3'>
-            <CardSkeleton height='300px' />
-          </div>
-        </div>
-      </Layout>
-    );
-  }
-
-  if (error) {
-    return <ErrorPage title='BEDbase | Downloads' error={error as AxiosError} />;
-  }
-
-  const results = data?.results || [];
-  const groups = groupBySnapshot(results);
-  const newestMetadata = results.find((file) => file.file_type === 'metadata');
+  const groups = groupBySnapshot(data?.results || []);
 
   return (
     <Layout title='BEDbase | Downloads' footer fullHeight>
@@ -157,27 +149,47 @@ export const Downloads = () => {
           <Col xs={12} lg={11} xl={10} xxl={9}>
             <h2 className='fw-light mb-2'>
               <i className='bi bi-download me-2' />
-              Bulk exports
+              Downloads
             </h2>
-            <p className='text-muted'>
-              Bulk exports are dated, immutable Parquet snapshots of the entire BEDbase metadata corpus. Each snapshot is
-              published as a set of files that you can download and query directly with{' '}
-              <a href='https://duckdb.org/' target='_blank' rel='noreferrer'>
-                DuckDB
-              </a>{' '}
-              — no download required to start exploring.
+            <Card className='my-3 shadow-sm'>
+              <Card.Body>
+                <h5 className='fw-bold'>Download everything</h5>
+                <p>
+                  One file lists every BED file in BEDbase, with its genome, assay, cell type, tissue and download
+                  address. It is updated on the 1st of each month. <a href={DOCS_URL}>Columns and examples</a>
+                </p>
+                <div className='d-flex flex-wrap gap-2 mb-3'>
+                  <a className='btn btn-primary' href={`${LATEST_URL}bedbase_metadata.tsv.gz`}>
+                    <i className='bi bi-download me-2' />
+                    Full list (TSV, 70 MB)
+                  </a>
+                  <a className='btn btn-outline-primary' href={LATEST_PARQUET}>
+                    <i className='bi bi-download me-2' />
+                    Full list (Parquet, 65 MB)
+                  </a>
+                </div>
+                <label className='fw-bold mb-1'>Or search it with DuckDB, without downloading it:</label>
+                <DuckDBSnippet />
+              </Card.Body>
+            </Card>
+
+            <h4 className='fw-light mt-4 mb-2'>Files of each month</h4>
+            <p>
+              These also hold the BEDsets, statistics and embeddings. A dated file never changes, so you can cite it.
             </p>
 
-            {newestMetadata && (
-              <div className='mb-4'>
-                <label className='fw-bold mb-1'>Try it today with DuckDB — no download or pagination needed:</label>
-                <DuckDBSnippet metadataPath={newestMetadata.file_path} />
-              </div>
+            {isLoading && (
+              <Fragment>
+                <CardSkeleton height='300px' />
+                <CardSkeleton height='300px' />
+              </Fragment>
             )}
+
+            {error && <p>The list of past files could not be loaded.</p>}
           </Col>
         </Row>
 
-        {groups.length === 0 ? (
+        {isLoading || error ? null : groups.length === 0 ? (
           <Row className='justify-content-center'>
             <Col xs={12} lg={11} xl={10} xxl={9}>
               <div className='p-4 border border-primary border-opacity-25 rounded bg-white text-center'>

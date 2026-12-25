@@ -56,3 +56,39 @@ MAX_REGIONS_OUTPUT_BYTES: int = 1024 * 1024 * 20  # /regions response size cap
 # config's http access-method prefix (which points at api.bedbase.org/v1/files/
 # and, notably, 405s on HEAD, breaking DuckDB range probing).
 EXPORTS_URL_BASE: str = "https://data2.bedbase.org/"
+
+# The ready-made file that lists every BED file, and where the docs explain it.
+# Callers who page far, find nothing, or are refused get these texts (core.py).
+BULK_DOCS_URL: str = "https://docs.bedbase.org/bedbase/bulk-metadata-exports/"
+# The monthly export replaces the files here, so these addresses never change.
+LATEST_EXPORTS_URL: str = f"{EXPORTS_URL_BASE}snapshot/latest/"
+BULK_FILE_URL: str = f"{LATEST_EXPORTS_URL}bedbase_metadata.tsv.gz"
+# databio/ecs-config has a copy of this text in nginx's 429 answer. Change both,
+# and use no single quote or dollar sign (nginx could not hold them).
+BULK_MESSAGE: str = (
+    "Need many records? Please download them instead of paging through this API. "
+    "One file lists every BED file, with its metadata and a download address: "
+    f"{BULK_FILE_URL} (gzipped TSV, about 70 MB, updated monthly). "
+    f"How to use it: {BULK_DOCS_URL}"
+)
+NO_MATCH_MESSAGE: str = (
+    "No BED file matched. genome and assay must be names from "
+    "https://api.bedbase.org/v1/genomes and https://api.bedbase.org/v1/assays. "
+    f"The full list is also a file you can download: {BULK_FILE_URL}"
+)
+# A list or search page that ends past this row carries the notice. The website's
+# largest page is 100 rows.
+BULK_NOTICE_ROWS: int = 200
+
+# Database scans (whole-table reads and counts) that may run at the same time.
+# One list crawl alone read about 1,000 blocks a second from a disk that stops
+# at 3,000, so two leaves room for everything else (2026-12-15 and 2026-12-24
+# outages). Beside them, bbconf may repeat one hourly count. The wait plus one scan
+# that runs into the database time limit (deployment/config) must stay well under
+# nginx's 60 s.
+HEAVY_SLOTS: int = 2
+HEAVY_WAIT_SECONDS: float = 10
+RETRY_AFTER_SECONDS: int = 30
+# One query of a new BEDset's summary passes the database time limit at several
+# thousand files, so these queries get more. Same rule: well under 60 s with the wait.
+BEDSET_SUMMARY_SECONDS: int = 35
