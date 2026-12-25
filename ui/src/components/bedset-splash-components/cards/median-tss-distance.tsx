@@ -9,6 +9,8 @@ type Props = {
 
 export const MedianTssDistCard = (props: Props) => {
   const { metadata } = props;
+  const mean = metadata.statistics?.mean?.median_tss_dist;
+  const sd = metadata.statistics?.sd?.median_tss_dist;
   return (
     <StatCard
       title='Median TSS Distance'
@@ -16,11 +18,12 @@ export const MedianTssDistCard = (props: Props) => {
     >
       <div className='text-primary w-100'>
         <h4 className='text-primary fw-bolder w-100 mb-0'>
-          {formatNumberWithCommas(Math.round(metadata?.statistics?.mean?.median_tss_dist || 0))}
-          <span className='fs-5 fw-semibold'>
-            {' '}
-            ± {formatNumberWithCommas(Math.round(metadata?.statistics?.sd?.median_tss_dist || 0))} bp
-          </span>
+          {mean == null ? 'N/A' : formatNumberWithCommas(Math.round(mean))}
+          {mean != null && (
+            <span className='fs-5 fw-semibold'>
+              {sd != null && ` ± ${formatNumberWithCommas(Math.round(sd))}`} bp
+            </span>
+          )}
         </h4>
       </div>
     </StatCard>

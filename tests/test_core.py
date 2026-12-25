@@ -114,9 +114,9 @@ def _mixed_accession_agent():
 @pytest.mark.parametrize(
     "genome, assay, ids, filtered_out",
     [
-        ("hg38", None, [0, 2], 1),
-        ("hg38", "ATAC-seq", [0], 2),
-        (None, "ChIP-seq", [2], 2),
+        ("hg38", None, [0, 2], 0),
+        ("hg38", "ATAC-seq", [0], 0),
+        (None, "ChIP-seq", [2], 0),
         ("mm10", None, [], 3),  # nothing left: still an accession answer
     ],
 )

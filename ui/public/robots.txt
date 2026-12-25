@@ -1,3 +1,8 @@
+# Want the whole catalog? Please don't crawl it page by page. One file lists every
+# BED file, with its metadata and a download address:
+# https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz
+# Web page: https://bedbase.org/downloads
+
 User-agent: *
 Allow: /
 

@@ -358,6 +358,33 @@ class SqlStore:
             "dropped_records": 0,
         }
 
+    def events(
+        self,
+        since: str,
+        until: str | None = None,
+        kind: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        app: str | None = None,
+    ) -> Rows:
+        """The events recorded from `since` to `until` (now when omitted, both included), newest first."""
+        ev = self.t["event"]
+        q = (
+            sa.select(ev)
+            .where(
+                ev.c.app == self.app_of(app),
+                ev.c.ts >= norm_ts(since),
+                ev.c.ts <= norm_ts(until or now_iso()),
+            )
+            .order_by(ev.c.ts.desc(), ev.c.id)
+            .limit(limit)
+            .offset(offset)
+        )
+        if kind:
+            q = q.where(ev.c.kind == kind)
+        with self.conn() as c:
+            return [Event.from_row(r).to_dict() for r in c.execute(q)]
+
     def usage(
         self,
         since: str,

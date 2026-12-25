@@ -1,9 +1,17 @@
 import { useQuery } from '@tanstack/react-query';
 import { useBedbaseApi } from '../contexts/api-context';
 
-// NOTE: The /bed/exports endpoint is not yet part of the generated
+// NOTE: The /exports endpoint is not yet part of the generated
 // bedbase-types.d.ts, so the response shape is typed inline here.
-export type BedSnapshotFileType = 'metadata' | 'bedsets' | 'bedset_membership' | 'manifest';
+export type BedSnapshotFileType =
+  | 'metadata'
+  | 'metadata_tsv'
+  | 'bedsets'
+  | 'bedset_membership'
+  | 'stats'
+  | 'genomes'
+  | 'embeddings'
+  | 'manifest';
 
 export type BedSnapshotResult = {
   file_path: string; // absolute https URL to the export file

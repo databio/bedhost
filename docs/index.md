@@ -10,74 +10,58 @@ Welcome to the BEDbase API. You might be looking for:
 
 ## Bulk metadata export
 
-If you want metadata for every BED file or BEDset, do not crawl the list
-endpoints. Download the monthly Parquet snapshot instead. It is one request,
-it is served from a CDN, and it does not touch the database.
+Need many records? Do not page through this API. One file lists every BED file,
+with its metadata and a download address:
 
-- `/v1/exports` lists the published snapshots, newest first. Each entry has
-  a `file_path` (an HTTPS URL), `file_type`, `record_count`, `file_size`,
-  `checksum`, and `creation_date`.
-- `/v1/objects/exports` lists the same files as GA4GH DRS objects, and
-  `/v1/objects/exports/{filename}` resolves one of them.
-- [bedbase.org/downloads](https://bedbase.org/downloads) shows the same
-  index in the web interface.
+<https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz>
 
-Each snapshot is three Parquet files plus a JSON manifest, all dated the same
-day:
+It is a gzipped TSV file of about 70 MB, updated on the 1st of each month. The
+address never changes. For example, this finds every ATAC-seq file for the fly
+genome dm6:
 
-- `bedbase_metadata_<date>.parquet`: one row per BED file, with its
-  classification, stats, and annotations. This is what `/v1/bed/list` and
-  `/v1/bed/{id}/metadata` serve.
-- `bedbase_bedsets_<date>.parquet`: one row per BEDset.
-- `bedbase_bedset_membership_<date>.parquet`: one row per (bedset, bed) pair.
-- `manifest_<date>.json`: the file names, row counts, sizes, and sha256 sums.
+    import io, pandas as pd, requests
+    url = "https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz"
+    beds = pd.read_csv(io.BytesIO(requests.get(url).content), sep="\t", compression="gzip", low_memory=False)
+    hits = beds[(beds.genome_alias == "dm6") & (beds.assay == "ATAC-seq")]
+    print(len(hits), "files, for example", hits.bed_url.iloc[0])
 
-Pick the newest `metadata` entry and read it directly with pandas:
+The same folder has:
 
-    import pandas as pd
-    import requests
+- `bedbase_metadata.parquet`: the same table as Parquet.
+- `bedbase_bedsets.parquet`: one row per BEDset.
+- `bedbase_bedset_membership.parquet`: one row per (bedset, bed) pair.
+- `bedbase_stats.parquet`: the statistics of each BED file, and the reference
+  genomes it fits.
+- `bedbase_genomes.parquet`: the name and digest of those genomes.
+- `bedbase_embeddings.parquet`: region2vec embeddings of hg38 files.
+- `manifest.json`: the build date, row counts, sizes, and sha256 sums.
 
-    exports = requests.get("https://api.bedbase.org/v1/exports").json()["results"]
-    url = next(e["file_path"] for e in exports if e["file_type"] == "metadata")
-    df = pd.read_parquet(url)
-
-Resolve the file through `/v1/exports` rather than hardcoding a name. Files
-are dated and immutable, so a new one appears each month.
+To cite or repeat a result, use a dated copy, which never changes. `/v1/exports`
+lists them, newest first, and so does
+[bedbase.org/downloads](https://bedbase.org/downloads). `/v1/objects/exports`
+lists the same files as GA4GH DRS objects. The
+[docs](https://docs.bedbase.org/bedbase/bulk-metadata-exports/) describe the
+columns.
 
 ## Paging
 
-`/v1/bed/list` returns records ordered by id. Two ways to page:
-
-- `offset`: the usual `limit` and `offset` pair. It is capped at
-  `offset=10000` because Postgres has to read and throw away `offset` rows on
-  every page, so deep pages get slow. Requests above the cap return a 422.
-- `after`: keyset paging. Pass the last id of the previous page as
-  `after=<id>` and you get the next `limit` records with a greater id. Each
-  page costs the same no matter how far in you are. When `after` is set,
-  `offset` is ignored.
+`/v1/bed/list` returns records ordered by id. `offset` skips that many records,
+up to 10,000. `after=<id>` starts after that id instead: pass the last id of a page
+to get the next one.
 
 The `count` field (the total number of matching records) is only filled in on
-the first page (`offset=0` and no `after`). On every other page it is `null`.
+the first page (`offset=0` and no `after`), and can be up to an hour old. On
+every other page it is `null`.
 
-To walk every BED file for one genome:
-
-    import requests
-
-    base = "https://api.bedbase.org/v1/bed/list"
-    after = None
-    while True:
-        params = {"genome": "hg38", "limit": 1000}
-        if after:
-            params["after"] = after
-        page = requests.get(base, params=params).json()
-        if not page["results"]:
-            break
-        for record in page["results"]:
-            ...  # do something with each record
-        after = page["results"][-1]["id"]
-
-If you find yourself doing this for the whole database, use the
-[bulk export](#bulk-metadata-export) above instead.
+A list or search answer has a `notice` (a `message` and a `url`) when you page far
+or when nothing matched. In ordinary use it is `null`.
 
 `/v1/bedset/list` is also ordered by id, and pages with `limit` (max 10000)
 and `offset`.
+
+## When the database is busy
+
+Large requests, such as lists, searches and new BEDsets, run two at a time, for all
+callers together. Others wait up to 10 seconds, then get a 503. A query that needs
+more than 20 seconds (35 for the summary of a new BEDset) is stopped, also with a 503. The `Retry-After` header says how long to wait, and the
+`code` field says what happened: `busy`, `query_timeout` or `database_unavailable`.

@@ -1,6 +1,7 @@
 import { useParams } from 'react-router-dom';
 import { Layout } from '../components/layout';
 import { useBedsetMetadata } from '../queries/useBedsetMetadata';
+import { BulkDownloadNote } from '../components/common/bulk-download-note';
 import { CardSkeleton } from '../components/skeletons/card-skeleton';
 import { BedsetSplashHeader } from '../components/bedset-splash-components/header';
 import { MeanRegionWidthCard } from '../components/bedset-splash-components/cards/median-region-width';
@@ -110,6 +111,7 @@ export const BedsetSplash = () => {
               ) : null}
             </div>
           </div>
+          <BulkDownloadNote />
 
           <div className='row mt-3 mb-4 g-2'>
             <h5 className='fw-bold mt-0'>Statistics</h5>

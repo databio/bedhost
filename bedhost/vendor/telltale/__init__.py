@@ -8,7 +8,7 @@ from .config import AppMeta, Config
 from .scrub import actor_hash, scrub, scrub_detail
 
 # written here because apps copy this package, so importlib.metadata cannot see it (scripts/bump-version.sh)
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 __all__ = [
     "Telltale",
     "Config",

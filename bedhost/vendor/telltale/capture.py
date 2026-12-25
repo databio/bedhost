@@ -81,6 +81,7 @@ class Telltale:
             config.max_events_per_day,
             config.max_feedback_per_day,
             config.max_rollup_keys_per_min,
+            config.max_events_per_caller_day,
         )
         self.last_errors = LastErrors()
         self.recorder = RequestRecorder(self)

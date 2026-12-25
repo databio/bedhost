@@ -2,6 +2,37 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [0.19.0] - 2026-12-24
+
+### Added
+- `/v1/bed/search/exact` finds the files of a GEO or ENCODE accession (GSE, GSM, ENCSR, ENCFF), and files with the accession in their name or description. Before, it searched only the text and usually found nothing for one.
+- The production server records errors, slow requests (1 second or more) and dead ends with telltale, in its own file and not in BEDbase's database. Before, telltale was off. The website now shows the Send feedback button (see [Deploying bedbase.org](guide/deployment.md#feedback-and-error-reports)).
+- List and search answers have a `notice` (a `message` and a `url`). When a page ends past row 200, when `after` is used, or when a search matches 10,000 files or more, it points to the ready-made file that lists every BED file. When nothing matched, it says where the valid genome and assay names are. In ordinary use it is `null`.
+- A 422 for a too large `limit` or `offset` has the same `notice`, next to the usual `detail`.
+- The API docs, `/robots.txt`, the website's robots.txt, llms.txt and SKILL.md, and the BED file and BEDset pages point to that file. The website has Downloads in its top menu.
+- Requests that scan the database run two at a time in total: `/v1/bed/list`, `/v1/bed/search/exact`, `/v1/bed/missing_plots`, `/v1/bed/collection/stats`, `/v1/detailed-stats`, `/v1/detailed-usage`, `/v1/stats`, `/v1/genomes`, `/v1/assays`, `/v1/bedset/create`, and the MCP tools `list_bed`, `list_genomes` and `list_assays`. So do text search and similar files (`/v1/bed/search/text`, `/v1/bed/{bed_id}/neighbours` and their MCP tools) until the server has counted all files once. Others wait up to 10 seconds, then get a 503 with `Retry-After: 30` and `"code": "busy"`. An answer that is still in memory (counts, metrics, later pages of a search) never waits.
+- The production configs set `database.statement_timeout_seconds: 20`: the database stops a query that runs longer, also when the caller has left. The answer is a 503 with `"code": "query_timeout"`.
+
+### Changed
+- `/v1/bed/list` and `/v1/bed/search/exact` read far less from the database. A list page costs the same at any depth when you page with `after`, and the later pages of a search cost only their own rows.
+- **Breaking:** `/v1/bed/search/exact` returns results in id order. `count` stops at 10,000, and an `offset` over 10,000 is refused with a 422. A query of one or two characters matches only a whole value. Part of a BED id finds nothing, only the full id does. `%` and `_` in a query are plain characters. A file added in the last ten minutes can be missing from a search somebody just made.
+- The `count` of `/v1/bed/list`, and the names in `/v1/genomes` and `/v1/assays`, can be up to an hour old.
+- Accession results of `/v1/bed/search/text` come in id order.
+- **Breaking:** a database that is down or has no free connection gives a 503 with `"code": "database_unavailable"` (before: 500). MCP tools say `timeout` or `unavailable` (before: `internal`).
+- telltale is version 0.2.0. It keeps the name of client software it does not know, such as `okhttp`, and can list the recorded requests (`GET /v1/_telltale/events`, `telltale events`).
+- Requires FastAPI 0.121.0.
+- Requires bbconf 0.20.0, which needs new database indexes: build them before the deploy (see the bbconf changelog). The production server does not run migrations (`run_migrations` is off), so run `alembic upgrade head` by hand as well.
+- `/v1/bedset/create` answers with a 503 and saves nothing when the database stops a query of the summary. Before, it saved the BEDset without its summary and answered "success". Each query of the summary may take 35 seconds.
+- The `genome` filter ignores upper and lower case: `danRer11` finds the files of `danrer11`.
+- The API home page no longer shows how to walk the whole list. It shows how to download it.
+- The website's Downloads page no longer turns into an error page when the API is down.
+
+### Fixed
+- The pandas example on the API home page failed with a 403.
+- Usage counts are kept for the next save when the database is down or too slow. Before, they were lost.
+- The page of a BED file without statistics, and `/v1/bed/{bed_id}/metadata?full=true`, work and leave the statistics empty. Before, they failed with a 500.
+- The page of a BEDset without saved statistics, `/v1/bedset/{bedset_id}/metadata` and `/v1/bedset/{bedset_id}/metadata/stats` work and leave the statistics empty. Before, they failed with a 500.
+
 ## [0.18.0] - 2026-12-23
 
 ### Added

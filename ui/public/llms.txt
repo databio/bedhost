@@ -2,6 +2,7 @@
 
 > BEDbase is a catalog of genomic region datasets (BED files) and curated collections of them (BEDsets). Search by text, by BED file id, or by GEO/ENCODE accession, or upload a BED file to find similar ones. Then read a file's metadata and statistics, read its regions, or download it. The web UI is https://bedbase.org; the API is https://api.bedbase.org/v1.
 
+- [Bulk download](https://data2.bedbase.org/snapshot/latest/bedbase_metadata.tsv.gz): one file (gzipped TSV, 70 MB) that lists every BED file, with its metadata and a download address, updated monthly. [How to use it](https://docs.bedbase.org/bedbase/bulk-metadata-exports/). If you need more than a few hundred records, use this instead of crawling pages or calling the API once per file. People can use https://bedbase.org/downloads
 - [SKILL.md](https://bedbase.org/SKILL.md): how to search BEDbase and get BED files with the HTTP API, step by step
 - [MCP server](https://api.bedbase.org/mcp): Streamable HTTP, read-only tools to search and read BED files and BEDsets
 - [Feedback](https://api.bedbase.org/v1/feedback): `POST` JSON `{"text": "...", "category": "bug|idea|question|other"}` to tell the maintainers about a problem or a missing feature, when https://api.bedbase.org/v1/service-info says `"feedback": true`; the MCP server then has a `send_feedback` tool for the same

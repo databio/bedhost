@@ -10,6 +10,8 @@ from bbconf.models.base_models import UsageModel
 from fastapi import FastAPI, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from . import _LOGGER
 from .exceptions import BedHostException
@@ -204,6 +206,8 @@ def upload_usage(bbagent: BedBaseAgent, usage_data: UsageModel) -> None:
     """
     Upload usage data to the database and reset the usage data in place.
 
+    If the database is down or too slow, the counts stay for the next time.
+
     Args:
         bbagent: The bbconf agent used to persist usage records.
         usage_data: The live usage model to flush and reset.
@@ -216,6 +220,9 @@ def upload_usage(bbagent: BedBaseAgent, usage_data: UsageModel) -> None:
     )
     try:
         bbagent.add_usage(usage_data)
+    except (OperationalError, PoolTimeoutError) as e:
+        _LOGGER.error(f"Usage data not saved, trying again next time: {e}")
+        return
     except Exception as e:
         _LOGGER.error(f"Error while uploading usage data: {e}")
 

@@ -26,11 +26,62 @@
       "command": null,
       "linuxParameters": null,
       "cpu": 128,
-      "environment": [],
+      "environment": [
+        {
+          "name": "TELLTALE_DB_URL",
+          "value": "sqlite:////var/lib/telltale/telltale.db"
+        },
+        {
+          "name": "TELLTALE_ENV",
+          "value": "production"
+        },
+        {
+          "name": "TELLTALE_REPO",
+          "value": "databio/bedhost"
+        },
+        {
+          "name": "TELLTALE_PROXY_HOPS",
+          "value": "1"
+        },
+        {
+          "name": "TELLTALE_OPEN_INTAKE",
+          "value": "true"
+        },
+        {
+          "name": "TELLTALE_SLOW_MS",
+          "value": "1000"
+        },
+        {
+          "name": "TELLTALE_MAX_EVENTS_PER_FP_MIN",
+          "value": "300"
+        },
+        {
+          "name": "TELLTALE_MAX_EVENTS_PER_DAY",
+          "value": "25000"
+        },
+        {
+          "name": "TELLTALE_MAX_EVENTS_PER_CALLER_DAY",
+          "value": "2500"
+        },
+        {
+          "name": "TELLTALE_RETENTION_DAYS",
+          "value": "30"
+        },
+        {
+          "name": "TELLTALE_TRUSTED_ISSUER",
+          "value": "https://lab.databio.org"
+        }
+      ],
       "resourceRequirements": null,
       "ulimits": null,
       "dnsServers": null,
-      "mountPoints": [],
+      "mountPoints": [
+        {
+          "sourceVolume": "bedhost-telltale",
+          "containerPath": "/var/lib/telltale",
+          "readOnly": false
+        }
+      ],
       "workingDirectory": null,
       "secrets": [
         {
@@ -72,6 +123,14 @@
         {
           "valueFrom": "arn:aws:ssm:us-east-1:235728444054:parameter/yeti/bedhost/EMBEDDING_API_KEY",
           "name": "EMBEDDING_API_KEY"
+        }, 
+        {
+          "valueFrom": "arn:aws:ssm:us-east-1:235728444054:parameter/yeti/bedhost/TELLTALE_READ_KEY",
+          "name": "TELLTALE_READ_KEY"
+        }, 
+        {
+          "valueFrom": "arn:aws:ssm:us-east-1:235728444054:parameter/yeti/bedhost/TELLTALE_SECRET",
+          "name": "TELLTALE_SECRET"
         }
       ],
       "dockerSecurityOptions": null,
@@ -111,5 +170,14 @@
   "cpu": null,
   "inferenceAccelerators": null,
   "proxyConfiguration": null,
-  "volumes": []
+  "volumes": [
+    {
+      "name": "bedhost-telltale",
+      "dockerVolumeConfiguration": {
+        "scope": "shared",
+        "autoprovision": true,
+        "driver": "local"
+      }
+    }
+  ]
 }

@@ -84,6 +84,8 @@ class Config:
     # stored events of each kind per app per day, plus a fifth of it for signed-out callers together; past it
     # only a fingerprint's first of the day (SPEC 3.1)
     max_events_per_day: int = 5000
+    # stored events of all kinds one caller may cause a day; past it only a fingerprint's first of the day
+    max_events_per_caller_day: int = 500
     # feedback notes per app per day, of which signed-out senders together get a fifth; then 429 (SPEC 6)
     max_feedback_per_day: int = 200
     # distinct rollup rows per app per minute; past it requests are counted in an `<overflow>` row

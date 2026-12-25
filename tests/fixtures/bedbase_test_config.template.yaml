@@ -6,6 +6,7 @@ database:
   database: bedbase_test
   dialect: postgresql
   driver: psycopg
+  statement_timeout_seconds: 2
 qdrant:
   host: http://localhost
   port: {QDRANT_PORT}

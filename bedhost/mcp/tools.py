@@ -46,16 +46,26 @@ from bbconf.models.base_models import BedSnapshotResult, StatsReturn
 from bbconf.models.bedset_models import BedSetMetadata
 from pydantic import ValidationError
 from qdrant_client.http.exceptions import ResponseHandlingException
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from bedhost import _LOGGER
 from bedhost._version import __version__ as bedhost_version
-from bedhost.const import BIGBED_TIMEOUT_SECONDS
+from bedhost.const import (
+    BIGBED_TIMEOUT_SECONDS,
+    BULK_MESSAGE,
+    BULK_NOTICE_ROWS,
+    RETRY_AFTER_SECONDS,
+)
 from bedhost.core import (
     BaseListResponse,
+    DatabaseBusy,
     MLUnavailable,
     RegionOutputTooLarge,
     SearchKind,
     build_exports_url,
+    heavy_slot,
+    query_was_cancelled,
     run_bigbed_to_bed,
 )
 from bedhost.core import search_bed as core_search_bed
@@ -176,6 +186,8 @@ collections (BEDsets). Start with search_bed(query=...); then get_bed(id) for a
 file's record and download links, or get_bed_neighbours(id) for similar files.
 search_bedset(query=...) + get_bedset(id) cover collections. list_bed() browses
 by genome; list_genomes()/list_assays() show valid filter values.
+For hundreds of files, or a question about the whole catalog, do not page:
+list_exports() links one file that lists every BED file and its metadata.
 A BED id is a 32-character digest and a BEDset id is a short slug; pass ids as
 returned (bedbase.org URLs also work). Each page opens with a summary; pass
 pagination.next_page_token back as token for more. Every tool is read-only.
@@ -209,10 +221,11 @@ telemetry = None
 
 
 def set_telemetry(module) -> None:
-    """Wire in telltale. The send_feedback tool is offered only while it is on."""
+    """Wire in telltale. The send_feedback tool is offered only while notes are taken."""
     global telemetry
     telemetry = module
-    if module.enabled() and "send_feedback" not in _PARAMS:
+    takes_notes = module.enabled() and module.tt.cfg.open_intake
+    if takes_notes and "send_feedback" not in _PARAMS:
         _PARAMS["send_feedback"] = tuple(inspect.signature(send_feedback).parameters)
         mcp.add_tool(
             send_feedback,
@@ -237,8 +250,19 @@ def _client_info(context) -> dict | None:
         return None
 
 
+# Tools that count over a whole table, unless the agent has the counts in memory. A
+# page of list_bed itself is at most 100 rows, read by key.
+HEAVY_TOOLS = {
+    "search_bed": lambda agent: agent.genomes_are_cached(),
+    "get_bed_neighbours": lambda agent: agent.genomes_are_cached(),
+    "list_bed": lambda agent: agent.genomes_are_cached(),
+    "list_genomes": lambda agent: agent.genomes_are_cached(),
+    "list_assays": lambda agent: agent.assays_are_cached(),
+}
+
+
 class _StrictMCP(MCPServer):
-    """Four changes to the SDK's tools.
+    """Five changes to the SDK's tools.
 
     1. Drop regex patterns from output schemas (see _drop_patterns).
     2. Refuse arguments a tool doesn't declare (the SDK silently drops them;
@@ -250,6 +274,8 @@ class _StrictMCP(MCPServer):
     4. Write the text block as compact JSON without null fields. The SDK
        pretty-prints the full model, which costs a chatbot 30-50% more tokens
        for the same data. structuredContent is left as the SDK built it.
+    5. Let tools that scan the database (HEAVY_TOOLS) share the REST API's limit
+       on scans at the same time.
     """
 
     async def list_tools(self):
@@ -287,6 +313,25 @@ class _StrictMCP(MCPServer):
                     _client_info(context),
                 )
 
+    async def _run(self, name, arguments, context):
+        """The SDK's call_tool, inside a heavy slot when the tool needs one."""
+        is_cached = HEAVY_TOOLS.get(name)
+        if is_cached is None or (_backend is not None and is_cached(_backend)):
+            return await super().call_tool(name, arguments, context)
+        try:
+            async with heavy_slot():
+                return await super().call_tool(name, arguments, context)
+        except DatabaseBusy as exc:
+            _LOGGER.warning(f"database_refusal code=busy TOOL {name}")
+            if telemetry is not None:
+                telemetry.database_refusal(exc)
+            raise tool_error(
+                "unavailable",
+                "BEDbase is already running as many large queries as it can.",
+                f"Call {name} again in {RETRY_AFTER_SECONDS} seconds, or use "
+                "list_exports() for the whole list as one file.",
+            ) from None
+
     async def _call_checked(self, name, arguments, context=None):
         params = _PARAMS.get(name)
         if params is not None and (unknown := sorted(set(arguments) - set(params))):
@@ -302,7 +347,7 @@ class _StrictMCP(MCPServer):
                 valid=list(params),
             )
         try:
-            result = await super().call_tool(name, arguments, context)
+            result = await self._run(name, arguments, context)
         except UnexpectedToolError as exc:
             # The SDK logs nothing for a crash it hands back to us, so log the
             # traceback here; the chatbot gets only the code.
@@ -420,6 +465,23 @@ def _tool(fn):
                 "Try again later, or call search_bed with a GEO/ENCODE accession "
                 "or a 32-character BED id, which need neither text nor vector "
                 "search.",
+            ) from e
+        except (OperationalError, PoolTimeoutError) as e:
+            # Stopped by the database time limit, or no database to ask.
+            stopped = query_was_cancelled(e)
+            code = "timeout" if stopped else "unavailable"
+            outcome = f"error={code}"
+            if telemetry is not None:
+                telemetry.database_refusal(e)
+            _LOGGER.error(f"mcp tool={fn.__name__} database error: {e}")
+            raise tool_error(
+                code,
+                "The query took too long and was stopped."
+                if stopped
+                else "The database is unavailable right now.",
+                "Narrow the request, or use list_exports() for bulk data."
+                if stopped
+                else "Try again in a minute.",
             ) from e
         except (BedBaseConfError, ValueError) as e:
             outcome = "error=invalid_input"
@@ -623,6 +685,8 @@ def search_bed(
             "Try a tissue, assay, or cell-line term, drop the genome/assay filter, "
             "or query by a GEO/ENCODE accession."
         )
+    if offset + len(rows) > BULK_NOTICE_ROWS:
+        hint = BULK_MESSAGE
     return _page(
         rows,
         summary,
@@ -799,6 +863,7 @@ def list_bed(
         page_size: Rows per page, default 20, at most 100.
         token: pagination.next_page_token from a previous call for the same filters.
     """
+    genome = genome.lower() if genome else None  # stored in lower case
     page_size, clamped = clamp(page_size, LIST_PAGE_DEFAULT, LIST_PAGE_CAP)
     fh = filters_hash(
         "list_bed", genome=genome, bed_compliance=bed_compliance, page_size=page_size
@@ -849,7 +914,7 @@ def list_bed(
             total=result.count,
             limit_applied=page_size if clamped else None,
         ),
-        hint=_next_get_bed(rows),
+        hint=_next_get_bed(rows) if after is None else BULK_MESSAGE,
     )
 
 
@@ -884,9 +949,11 @@ def get_platform_stats() -> StatsReturn:
 def list_exports(
     page_size: int = LIST_PAGE_DEFAULT, token: str | None = None
 ) -> ToolPage[BedSnapshotResult]:
-    """List BEDbase bulk-metadata export snapshots (Parquet files of every BED
-    file's metadata) for offline analysis, newest first. ~0.1K tokens per row;
-    each row's file_path is an HTTPS download URL.
+    """List BEDbase's ready-made download files, newest first. A new set comes
+    out every month. The metadata file lists every BED file with its metadata.
+    From 2027 on there is also metadata_tsv, the same as gzipped TSV, and both
+    have a bed_url column: the address to download each BED file from. ~0.1K
+    tokens per row; each row's file_path is an HTTPS download URL.
 
     Args:
         page_size: Rows per page, default 20, at most 100.
@@ -912,6 +979,7 @@ def list_exports(
         offset,
         fh,
         total=total,
+        hint=BULK_MESSAGE,
     )
 
 

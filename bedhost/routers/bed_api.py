@@ -21,6 +21,7 @@ from bbconf.models.bed_models import (
     TokenizedBedResponse,
     TokenizedPathResponse,
 )
+from bbconf.modules.bedfiles import MAX_SEARCH_MATCHES
 from bedboss.refgenome_validator.main import ReferenceValidator
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response
@@ -28,6 +29,7 @@ from fastapi.responses import PlainTextResponse, Response
 from .. import _LOGGER, umap_approx
 from ..const import (
     BIGBED_TIMEOUT_SECONDS,
+    BULK_FILE_URL,
     EXAMPLE_BED,
     MAX_BATCH_IDS,
     MAX_LIST_LIMIT,
@@ -39,6 +41,7 @@ from ..core import (
     MLUnavailable,
     RegionOutputTooLarge,
     build_exports_url,
+    page_notice,
     run_bigbed_to_bed,
     search_bed,
 )
@@ -50,7 +53,7 @@ from ..data_models import (
     CollectionStatsRequest,
     UmapPlacement,
 )
-from ..dependencies import get_bbagent, get_ref_validator
+from ..dependencies import get_bbagent, get_ref_validator, heavy
 from ..helpers import count_requests, test_query_parameter
 from ..tt import genome_unsupported as tt_genome_unsupported
 from ..tt import not_found as tt_not_found
@@ -101,6 +104,11 @@ def _trackdb_value(text: str, limit: int) -> str:
     return clean.rstrip("\\ ").lstrip()
 
 
+def _total_is_cached(_: Request, bbagent: BedBaseAgent) -> bool:
+    """For answers whose only scan is the number of all BED files."""
+    return bbagent.genomes_are_cached()
+
+
 @router.get(
     "/example",
     summary="Get example BED record metadata",
@@ -113,7 +121,8 @@ def get_example_bed_record(
     """
     Get metadata for an example BED record.
     """
-    result = bbagent.bed.get_ids_list(limit=1, offset=0, genome="hg38").results
+    # after="": the first page without a total, which would count the whole table.
+    result = bbagent.bed.get_ids_list(limit=1, after="", genome="hg38").results
     if result:
         return result[0]
     raise HTTPException(status_code=404, detail="No records found")
@@ -121,8 +130,18 @@ def get_example_bed_record(
 
 @router.get(
     "/list",
+    dependencies=[heavy()],
     summary="Paged list of all BED records",
     response_model=BedListResult,
+    description=f"""\
+List BED files, with optional filters, ordered by id.
+
+**Want all of them, or every file for a genome? Do not page through this.** One
+file lists every BED file, with its metadata: {BULK_FILE_URL}
+
+`count` (the total number of matching records) is only filled in on the first
+page (`offset=0` and no `after`); it is `null` on every other page.
+""",
 )
 def list_beds(
     limit: int = Query(
@@ -136,9 +155,8 @@ def list_beds(
         ge=0,
         le=10000,
         description=(
-            "Offset (0-10000), default 0. Offset paging gets slower the deeper "
-            "you go, so it is capped. To go further, use after=<last id> or "
-            "download the bulk snapshot from /v1/exports."
+            "Offset (0-10000), default 0. For more records than that, download "
+            f"the ready-made list: {BULK_FILE_URL}"
         ),
     ),
     after: str | None = Query(
@@ -156,16 +174,7 @@ def list_beds(
     ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListResult:
-    """
-    To enumerate everything, page with `after=<last id>` or download the
-    monthly Parquet snapshot from `/v1/exports`.
-
-    Returns list of BED files in the database with optional filters. Results
-    are ordered by id. `count` (the total number of matching records) is only
-    filled in on the first page (`offset=0` and no `after`); it is `null` on
-    every other page.
-    """
-
+    genome = genome.lower() if genome else None  # stored in lower case
     result = bbagent.bed.get_ids_list(
         limit=limit,
         offset=offset,
@@ -176,6 +185,7 @@ def list_beds(
     if genome and not result.results and offset == 0 and after is None:
         if genome not in set(bbagent.get_reference_genomes().values()):
             tt_genome_unsupported(genome)
+    result.notice = page_notice(len(result.results), offset, after)
     return result
 
 
@@ -292,6 +302,7 @@ def get_bed_batch(
 
 @router.post(
     "/collection/stats",
+    dependencies=[heavy()],
     summary="Compute collection statistics from a list of BED IDs",
 )
 def get_collection_stats(
@@ -353,6 +364,7 @@ def get_bed_classification(
 
 @router.get(
     "/{bed_id}/neighbours",
+    dependencies=[heavy(_total_is_cached)],
     summary="Get nearest neighbours for a single BED record",
     response_model=BedListSearchResult,
     response_model_by_alias=False,
@@ -559,6 +571,7 @@ def analyze_reference_genome(
 
 @router.get(
     "/missing_plots",
+    dependencies=[heavy()],
     summary="Get missing plots for a bed file.",
     response_model=BaseListResponse,
 )
@@ -751,6 +764,7 @@ def get_trackDb_file_bed(
 
 @router.get(
     "/search/text",
+    dependencies=[heavy(_total_is_cached)],
     summary="Search for a BedFile",
     tags=["search"],
     response_model=BedListSearchResult,
@@ -786,8 +800,10 @@ def text_to_bed_search(
         outcome = search_bed(
             bbagent, query, genome=genome, assay=assay, limit=limit, offset=offset
         )
-        tt_report_search(outcome.kind, query, outcome.result.results, genome)
-        return outcome.result
+        result = outcome.result
+        tt_report_search(outcome.kind, query, result.results, genome)
+        result.notice = page_notice(len(result.results or []), offset)
+        return result
     except MLUnavailable:
         tt_search_unavailable("ml_disabled")
         # Only free-text queries need the dense encoder, which isn't loaded when
@@ -799,12 +815,44 @@ def text_to_bed_search(
         )
 
 
+def _search_is_cached(request: Request, bbagent: BedBaseAgent) -> bool:
+    """Later pages of a search, and a repeat of it, read only the rows they show."""
+    params = request.query_params
+    genome = params.get("genome")
+    return bbagent.bed.search_is_cached(
+        params.get("query", ""),
+        genome.lower() if genome else None,
+        params.get("assay"),
+    )
+
+
 @router.get(
     "/search/exact",
+    dependencies=[heavy(_search_is_cached)],
     summary="Search for exact match of metadata in bed files",
     tags=["search"],
     response_model=BedListSearchResult,
     response_model_by_alias=False,
+    description=f"""\
+Find BED files by exact text, or list the files of a genome or an assay.
+
+**Want every file for a genome or assay? Do not page through this.** One file lists
+every BED file, with `genome_alias` and `assay` columns: {BULK_FILE_URL}
+
+`query` can be:
+
+- a GEO or ENCODE accession (`GSE158485`, `ENCSR970ACM`): every file from it, and
+  files with it in the name or description
+- a BED id: that file
+- a word or phrase: files with it in the name, description, cell line, cell
+  type or tissue, ignoring case. One or two characters must be the whole value.
+- empty: every file that passes the `genome` and `assay` filters
+
+`genome` and `assay` must be names from `/v1/genomes` and `/v1/assays`.
+
+Results are ordered by id. `count` stops at {MAX_SEARCH_MATCHES:,}: that many files or
+more match, and no more than that can be paged through.
+""",
 )
 def exact_search(
     query: str,
@@ -816,9 +864,15 @@ def exact_search(
         le=MAX_SEARCH_LIMIT,
         description=f"Limit (1-{MAX_SEARCH_LIMIT}), default 10",
     ),
-    offset: int = Query(0, ge=0, description="Offset (>= 0)"),
+    offset: int = Query(
+        0,
+        ge=0,
+        le=MAX_SEARCH_MATCHES,
+        description=f"Offset (0-{MAX_SEARCH_MATCHES}), default 0",
+    ),
     bbagent: BedBaseAgent = Depends(get_bbagent),
 ) -> BedListSearchResult:
+    genome = genome.lower() if genome else None  # stored in lower case
     result = bbagent.bed.sql_search(
         query=query,
         genome=genome,
@@ -827,6 +881,9 @@ def exact_search(
         offset=offset,
     )
     tt_report_search("exact", query, result.results, genome)
+    result.notice = page_notice(
+        len(result.results or []), offset, cut_off=result.count >= MAX_SEARCH_MATCHES
+    )
     return result
 
 

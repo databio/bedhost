@@ -14,7 +14,7 @@ export const NAV_LINKS: NavLink[] = [
   { label: 'Search', href: '/search', icon: 'bi-search', topLevel: true },
   { label: 'Analyzer', href: '/analyze', icon: 'bi-body-text', topLevel: true },
   { label: 'Visualization', href: '/umap', icon: 'bi-diagram-3', topLevel: true },
-  { label: 'Downloads', href: '/downloads', icon: 'bi-download' },
+  { label: 'Downloads', href: '/downloads', icon: 'bi-download', topLevel: true },
   { label: 'Analysis files', href: '/files', icon: 'bi-file-earmark-binary' },
   { label: 'Metrics', href: '/metrics', icon: 'bi-bar-chart' },
   { label: 'GitHub', href: 'https://github.com/databio/bedhost', icon: 'bi-github', external: true },

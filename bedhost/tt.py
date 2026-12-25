@@ -11,6 +11,7 @@ error report, within telltale's daily budgets. TELLTALE_OPEN_INTAKE=false closes
 import contextvars
 import os
 
+from ._version import __version__ as bedhost_version
 from .vendor.telltale import ClientInfo, Config, Telltale
 from .vendor.telltale.classify import mcp_client
 
@@ -31,6 +32,8 @@ def _config() -> Config:
         cfg.allowed_origins = ALLOWED_ORIGINS
     if not os.environ.get("TELLTALE_OPEN_INTAKE"):
         cfg.open_intake = True
+    if not cfg.release:
+        cfg.release = bedhost_version
     cfg.extra_detail_keys += ("top_score", "genome", "search_kind")
     return cfg
 
@@ -110,6 +113,19 @@ def report_search(kind: str, query: str, results, genome: str | None = None) -> 
 def search_unavailable(reason: str) -> None:
     try:
         _dead_end("search_unavailable", detail={"search_kind": reason})
+    except Exception:
+        pass
+
+
+def database_refusal(exc: Exception) -> None:
+    """An MCP tool the database could not serve. The exception's class is the cause.
+
+    A refused REST request answers 503, so telltale records it by itself; an MCP
+    error is an HTTP 200.
+    """
+    try:
+        cause = getattr(exc, "orig", None) or exc
+        _dead_end("database_refusal", detail={"exception_type": type(cause).__name__})
     except Exception:
         pass
 

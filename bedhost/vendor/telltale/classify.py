@@ -6,6 +6,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .scrub import scrub
+
 AI_AGENTS = (
     "Claude-User",
     "claude-code",
@@ -115,6 +117,19 @@ def _first(table: list[tuple[str, re.Pattern[str]]], ua: str) -> tuple[str, str 
     return None
 
 
+def _unlisted(ua: str) -> ClientInfo:
+    """A client on none of the lists: type `unknown`, named by the first word of its User-Agent.
+
+    The word is what the caller typed, so a name must start with a letter, and the name and the version are
+    each kept only when they are plain tokens that the scrubber leaves alone (no address, email or key).
+    """
+    name, _, ver = (ua.split() or [""])[0].partition("/")
+    plain = [v if _safe(v) and scrub(v) == v else None for v in (name, ver)]
+    if not plain[0] or not name[0].isalpha():
+        return ClientInfo("unknown", "unknown", None)
+    return ClientInfo("unknown", name.lower(), plain[1])
+
+
 def classify(
     headers: Mapping[str, str],
     own_clients: Iterable[str] = (),
@@ -131,7 +146,7 @@ def classify(
 
     Returns:
         The client: a named client header, an own client, an AI agent, a crawler, a script, a browser,
-        or unknown.
+        or unknown (with the software's name when its User-Agent starts with a plain one).
     """
     h = {k.lower(): v for k, v in headers.items()}
     ua = h.get("user-agent", "")
@@ -167,7 +182,7 @@ def classify(
         if allowed & {_origin(h.get("origin")), _origin(h.get("referer"))}:
             return ClientInfo("browser", "web", None)
         return ClientInfo("browser", "unknown-origin", None)
-    return ClientInfo("unknown", "unknown", None)
+    return _unlisted(h.get("user-agent", ""))
 
 
 def surface(client: ClientInfo, path: str = "", mcp_path: str = "/mcp") -> str:

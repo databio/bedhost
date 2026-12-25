@@ -29,7 +29,6 @@ NEW_SHAPES_PER_CALLER_DAY: int = 10  # new browser shapes one caller may introdu
 ANON_SHARE: int = 5
 _CODE_RE: re.Pattern[str] = re.compile(r"[a-z][a-z0-9_:.-]{0,47}")
 CLIENT_EVENTS_PER_CALLER_MIN: int = 60  # browser events one caller may send a minute
-EVENTS_PER_CALLER_DAY: int = 500  # stored events of all kinds one caller may cause a day
 FEEDBACK_PER_CALLER_DAY: int = 20  # feedback notes one caller may send a day
 MAX_SEEN: int = 50000  # fingerprints remembered per process day for the first-of-the-day rule
 ROLLUP_OVERFLOW: str = "<overflow>"  # the route of requests past the rollup key cap
@@ -176,8 +175,8 @@ class Limits:
 
     Per-caller limits are checked before the per-app ones, so a refused caller never uses up the app's
     share. Signed-out callers draw on their own share of each per-app budget (a fifth of it), so signed-in
-    users always keep theirs. The per-caller limits are fixed; the per-app budgets come from
-    the app's Config.
+    users always keep theirs. The per-app budgets and the events one caller may store a day come from the
+    app's Config; the other per-caller limits are fixed.
     """
 
     def __init__(
@@ -186,6 +185,7 @@ class Limits:
         max_events_per_day: int = 5000,
         max_feedback_per_day: int = 200,
         max_rollup_keys_per_min: int = 500,
+        max_events_per_caller_day: int = 500,
     ) -> None:
         self.max_events_per_fp_min = max_events_per_fp_min
         self.max_rollup_keys_per_min = max_rollup_keys_per_min
@@ -195,7 +195,7 @@ class Limits:
         self.fb_app_day_anon = DailyLimiter(anon_share(max_feedback_per_day), max_keys=1)
         self.client_actor = RateLimiter(CLIENT_EVENTS_PER_CALLER_MIN, 60)
         self.client_app = RateLimiter(2000, 60)
-        self.events_caller = DailyLimiter(EVENTS_PER_CALLER_DAY)
+        self.events_caller = DailyLimiter(max_events_per_caller_day)
         self.events_kind = DailyLimiter(max_events_per_day, max_keys=100)
         self.events_kind_anon = DailyLimiter(anon_share(max_events_per_day), max_keys=100)
         self.codes = NewToday(MAX_CLIENT_CODES, NEW_CODES_PER_CALLER_DAY)
@@ -237,9 +237,9 @@ class Limits:
 
         At most max_events_per_fp_min per fingerprint a minute. Past that, the first event of a
         fingerprint each day is always stored, so a new problem shows up. Any other is stored only while
-        its caller is under 500 a day and its kind under its daily budget: max_events_per_day for signed-in
-        callers and events made outside a request, and a fifth of that for every signed-out caller
-        together. Nothing is taken from any limit unless the event is stored.
+        its caller is under max_events_per_caller_day and its kind under its daily budget:
+        max_events_per_day for signed-in callers and events made outside a request, and a fifth of that
+        for every signed-out caller together. Nothing is taken from any limit unless the event is stored.
 
         Args:
             kind: The event's kind; each kind has its own daily budget.
