@@ -24,7 +24,7 @@ def test_slow_query_is_stopped_and_its_connection_still_works(test_client, monke
     res = test_client.get("/v1/bed/search/exact?query=x")
     assert (res.status_code, res.json()["code"]) == (503, "query_timeout")
     assert time.monotonic() - started < 10
-    assert test_client.get("/v1/ready").status_code == 200
+    assert test_client.get("/health/ready").status_code == 200
     assert db.engine.pool.checkedout() == 0
 
     # bedboss and the loader build their engine without the setting: no limit.

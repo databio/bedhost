@@ -107,7 +107,7 @@ def test_scans_wait_in_line_and_light_requests_pass(db):
                 assert time.monotonic() - started < 0.2, path
 
             # While 71 requests wait: a light one, and answers that are in memory.
-            await quick("/v1/ready")
+            await quick("/health/ready")
             await quick(f"/v1/bed/{VALID_BED_ID}/metadata?test_request=true")
             db.agent.cached = True
             await quick("/v1/genomes")

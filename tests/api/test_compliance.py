@@ -27,9 +27,14 @@ class TestServiceInfo:
         res = api_root.get("/v1/service-info")
         assert res.status_code == 200
 
-    def test_ready_returns_200(self, api_root):
-        res = api_root.get("/v1/ready")
+    def test_health_routes(self, api_root):
+        assert api_root.get("/health/live").json() == {"status": "UP", "checks": []}
+        res = api_root.get("/health/ready")
         assert res.status_code == 200
+        assert res.json() == {
+            "status": "UP",
+            "checks": [{"name": "database", "status": "UP"}],
+        }
 
     def test_head_on_get_route(self, api_root):
         res = api_root.head("/v1/service-info")

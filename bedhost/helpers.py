@@ -69,7 +69,19 @@ def attach_routers(app: FastAPI) -> FastAPI:
 
     # importing routers here avoids circular imports
     from .routers import base_api, bed_api, bedset_api, objects_api
+    from .vendor.vitals.routes import Health, database_check
 
+    # GET /health/live (the process) and /health/ready (the database), public,
+    # the lab's MicroProfile Health shape. Ready takes a connection out of the
+    # SQLAlchemy pool, because the pool is what wedges when the database host
+    # reboots without closing its sockets; a check with its own connection would
+    # report UP while every real request timed out.
+    health = Health()
+    health.add_ready(
+        "database",
+        lambda: database_check(app.state.bbagent.config.db_engine.engine)(),
+    )
+    app.include_router(health.router())
     app.include_router(base_api.router)
     app.include_router(bed_api.router)
     app.include_router(bedset_api.router)
