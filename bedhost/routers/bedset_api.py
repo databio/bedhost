@@ -11,7 +11,7 @@ from bbconf.models.bedset_models import (
     BedSetStats,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pephubclient.helpers import is_registry_path, unwrap_registry_path
+from peppy.pephubclient.helpers import is_registry_path, unwrap_registry_path
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 

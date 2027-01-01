@@ -43,7 +43,7 @@ dependencies = [
     "requests",
     "uvicorn",
     "yacman>=1.0.0",
-    "pephubclient>=0.4.1",
+    "peppy>=0.51.0",
     "psycopg[binary,pool]",
     "python-multipart>=0.0.9",
     "APScheduler>=3.11.0",
