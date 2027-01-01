@@ -2,6 +2,13 @@
 
 This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) and [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) format.
 
+## [0.20.0] - 2026-12-31
+
+### Changed
+- **Breaking:** the health checks are `GET /health/live` (the process is up) and `GET /health/ready` (the database answers, through the same connection pool as every request; 503 when it does not), in the shape `{"status": "UP", "checks": [...]}`. `GET /v1/ready` is gone.
+- Requires Python 3.11 or newer.
+- Requires peppy 0.51, which includes the PEPhub client, instead of pephubclient.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added
